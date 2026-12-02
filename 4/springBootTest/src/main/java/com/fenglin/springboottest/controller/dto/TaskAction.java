@@ -22,4 +22,10 @@ public class TaskAction {
     private String levelTitle;
 
     private String message;
+
+    /** 红线仙点评：完成委托时按难度随机给出的批语 */
+    private String remark;
+
+    /** 委托方答谢：完成委托时随机给出的致谢语 */
+    private String clientWord;
 }

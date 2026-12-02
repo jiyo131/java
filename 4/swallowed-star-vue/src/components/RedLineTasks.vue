@@ -74,12 +74,14 @@
         v-for="(t, i) in visibleTasks"
         :key="t.id"
         class="task-card"
-        :class="['is-' + t.state, { busy: busyId === t.id }]"
+        :class="['is-' + t.state, { busy: busyId === t.id, 'just-accepted': justAcceptedId === t.id }]"
         role="listitem"
         :style="{ animationDelay: (i % 9) * 0.05 + 's', '--c': t.color }"
       >
         <span v-if="t.state === 'accepted'" class="task-flag">进行中</span>
         <span v-else-if="t.state === 'completed'" class="task-flag done">已圆满</span>
+        <!-- 接取瞬间的「缘」字浮印 -->
+        <span v-if="justAcceptedId === t.id" class="accept-knot" aria-hidden="true">缘</span>
 
         <header class="task-top">
           <span class="task-glyph" aria-hidden="true">
@@ -156,6 +158,9 @@
       <template v-else-if="tab === 'completed'">尚未圆满任何委托，牵一次线，情绪值就有了</template>
       <template v-else>告示板上的委托都被接走了，稍后再来</template>
     </div>
+
+    <!-- 完成委托：结缘文书结算弹窗 -->
+    <TaskSettleModal :data="settle" @close="settle = null" />
   </section>
 </template>
 
@@ -163,6 +168,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useToast } from '../composables/useToast.js'
 import { fetchTaskBoard, acceptTask, cancelTask, completeTask } from '../api/tasks.js'
+import TaskSettleModal from './TaskSettleModal.vue'
 
 const { show } = useToast()
 
@@ -191,10 +197,15 @@ const bumping = ref(false)
 const leveledUp = ref(false)
 const confirmId = ref(null)
 const floats = ref([])
+// 「结缘文书」结算弹窗数据（null 时隐藏）
+const settle = ref(null)
+// 刚接取成功的任务 id：用于给卡片播放红线系上动效
+const justAcceptedId = ref(null)
 
 let floatSeed = 0
 let confirmTimer = null
 let levelTimer = null
+let acceptTimer = null
 
 const visibleTasks = computed(() => {
   const list = board.tasks || []
@@ -248,16 +259,30 @@ async function act(task, type) {
     }
     if (type === 'complete' && data && data.gained > 0) {
       celebrate(data.gained, !!data.levelUp)
-      show(
-        data.levelUp
-          ? `委托圆满，情绪值 +${data.gained} · 阶位升至「${data.levelTitle || board.levelTitle}」`
-          : data.message || `委托圆满，情绪值 +${data.gained}`,
-        'ok'
-      )
+      // 弹出「结缘文书」：点评 / 答谢 / 阶位 / 进度一次展示，toast 不再重复刷屏
+      settle.value = {
+        task: data.task || task,
+        gained: data.gained,
+        levelUp: !!data.levelUp,
+        levelTitle: data.levelTitle || board.levelTitle,
+        remark: data.remark || '',
+        clientWord: data.clientWord || '',
+        emotion: data.overview ? data.overview.emotion : board.emotion,
+        progress: data.overview ? data.overview.progress : board.progress,
+        remaining: data.overview ? data.overview.remaining : board.remaining,
+        nextThreshold: data.overview ? data.overview.nextThreshold : board.nextThreshold,
+        nextLevelTitle: data.overview ? data.overview.nextLevelTitle : board.nextLevelTitle
+      }
       tab.value = 'completed'
     } else {
       show((data && data.message) || '已更新委托状态', 'ok')
-      if (type === 'accept') tab.value = 'accepted'
+      if (type === 'accept') {
+        tab.value = 'accepted'
+        // 红线系上动效：给刚接取的卡片盖上「缘」字浮印，1.5 秒后收线
+        justAcceptedId.value = task.id
+        clearTimeout(acceptTimer)
+        acceptTimer = setTimeout(() => { justAcceptedId.value = null }, 1500)
+      }
       // 取消后「我的委托」已为空，回到全部委托避免显得像出了错
       if (type === 'cancel') tab.value = 'all'
     }
@@ -288,6 +313,7 @@ function celebrate(gained, levelUp) {
 onBeforeUnmount(() => {
   clearTimeout(confirmTimer)
   clearTimeout(levelTimer)
+  clearTimeout(acceptTimer)
 })
 
 onMounted(load)

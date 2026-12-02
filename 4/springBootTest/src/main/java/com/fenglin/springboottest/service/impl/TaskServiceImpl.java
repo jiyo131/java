@@ -49,6 +49,86 @@ public class TaskServiceImpl extends ServiceImpl<RedLineTaskMapper, RedLineTask>
     private static final String[] LEVEL_TITLES = {"初见红线", "心有灵犀", "红线牵引", "三世情缘", "苦情之证"};
     private static final String[] DIFFICULTY_TEXT = {"轻缘", "深缘", "宿缘"};
 
+    /* ================= 随机文案池（接取 / 取消 / 圆满 / 点评 / 答谢） ================= */
+
+    /** 接取台词：红线仙认下委托时的随机开场，%s 为任务标题 */
+    private static final String[] ACCEPT_QUOTES = {
+            "红线一出，谁与争锋——「%s」归你了，莫负这条线",
+            "指尖红线轻轻一绕，「%s」已挂在你名下",
+            "苦情树下又添一桩心事：「%s」，接好了",
+            "此缘已入你袖中：「%s」，记得按时辰去办",
+            "红线仙点头应允：「%s」，就等你去牵线了",
+            "涂山规矩：接了缘就得圆。「%s」，去吧",
+            "月老簿上落了一笔——「%s」，接取成功",
+            "「%s」与你有缘，红线已系上你的手腕",
+            "苦情树微微一亮：「%s」，这桩委托认下你了",
+            "红线轻颤，缘起了——「%s」就交由你办"
+    };
+
+    /** 取消台词：%s 为任务标题 */
+    private static final String[] CANCEL_QUOTES = {
+            "红线松开，缘暂且作罢——「%s」已挂回苦情树",
+            "罢了罢了，此缘未到时。「%s」重新挂出告示",
+            "红线收回袖中，「%s」还在告示板上等人来牵",
+            "苦情树轻轻叹了口气——「%s」已归还告示板",
+            "缘起缘灭皆有定时，这次且放过「%s」这条线",
+            "「%s」已摘下，待你思量好了再来挂走"
+    };
+
+    /** 圆满结案语：%s 为任务标题，%d 为情绪值 */
+    private static final String[] COMPLETE_QUOTES = {
+            "红线归位，「%s」圆满收线，情绪值 +%d",
+            "苦情树为你们落了一阵花瓣——「%s」圆满，+%d",
+            "月老簿朱笔一勾：「%s」，此缘已了，+%d",
+            "这段缘分在你手里开出了花——「%s」圆满，+%d",
+            "涂山上下都传开了：「%s」被你办得漂漂亮亮，+%d",
+            "红线仙难得夸了句「不错」——「%s」圆满，+%d",
+            "又一桩心事落定：「%s」，情绪值 +%d 入账",
+            "缘满，线收。「%s」记入你的圆满簿，+%d"
+    };
+
+    /** 红线仙点评 · 轻缘（难度 1） */
+    private static final String[] REMARKS_LIGHT = {
+            "小事一桩，却也是缘分的开头。",
+            "轻缘如羽，落在谁肩上，谁便多一分暖。",
+            "这点小事办得妥帖，看来天生是牵线的料。",
+            "初入门的缘分，重在心意——你已有了。",
+            "小缘虽小，收线的手法却一点不糙。",
+            "万事开头难，你这份开头开得漂亮。"
+    };
+
+    /** 红线仙点评 · 深缘（难度 2） */
+    private static final String[] REMARKS_DEEP = {
+            "深缘最难缠，你却理得丝丝顺滑。",
+            "这条线在你手里，比在我手里还听话。",
+            "人间情事千回百转，你竟三两下就理清了。",
+            "深缘如结，你这解结的手法，颇有涂山老手的风范。",
+            "此缘牵得稳、收得净，攒下的情绪值做不得假。",
+            "红线在你指尖绕了三绕，绕出个圆满。"
+    };
+
+    /** 红线仙点评 · 宿缘（难度 3） */
+    private static final String[] REMARKS_FATE = {
+            "宿缘三生牵，你竟也敢接——还办成了。",
+            "三生石上刻下的结，被你一双手解开了。",
+            "此等宿缘，涂山千年也遇不上几桩，你圆满了它。",
+            "宿缘最磨人，你的耐性倒是比红线还韧。",
+            "连宿缘都能收线，来日必成牵线大家。",
+            "苦情树记下了这一笔：宿缘，圆满。"
+    };
+
+    /** 委托方答谢语 */
+    private static final String[] CLIENT_THANKS = {
+            "委托方隔空行礼：「多谢红线仙成全！」",
+            "委托方喜极而泣：「这条红线，值了！」",
+            "委托方托苦情树捎来谢意：「愿君情绪值节节高。」",
+            "委托方留下话来：「改日定当登门再谢。」",
+            "委托方笑言：「下回有缘，还点你的名。」",
+            "委托方奉上心意一缕，化作情绪值入了你的囊中。",
+            "委托方拱手：「涂山红线仙，名不虚传。」",
+            "委托方轻声道谢：「这一世，总算圆满了。」"
+    };
+
     @Autowired
     private TaskRecordMapper recordMapper;
 
@@ -195,7 +275,8 @@ public class TaskServiceImpl extends ServiceImpl<RedLineTaskMapper, RedLineTask>
             throw new IllegalStateException("已接下这份委托，先去完成它吧");
         }
 
-        return buildAction(userId, task, 0, "已接下「" + task.getTitle() + "」，别误了时辰");
+        return buildAction(userId, task, 0,
+                String.format(pick(ACCEPT_QUOTES), task.getTitle()));
     }
 
     @Override
@@ -209,7 +290,8 @@ public class TaskServiceImpl extends ServiceImpl<RedLineTaskMapper, RedLineTask>
             throw new IllegalStateException("已圆满的委托不可取消");
         }
         recordMapper.deleteById(record.getId());
-        return buildAction(userId, task, 0, "已取消接取，委托重新挂回苦情树");
+        return buildAction(userId, task, 0,
+                String.format(pick(CANCEL_QUOTES), task.getTitle()));
     }
 
     @Override
@@ -249,11 +331,14 @@ public class TaskServiceImpl extends ServiceImpl<RedLineTaskMapper, RedLineTask>
         }
 
         TaskAction action = buildAction(userId, task, reward,
-                "「" + task.getTitle() + "」已圆满，情绪值 +" + reward);
+                String.format(pick(COMPLETE_QUOTES), task.getTitle(), reward));
         // 结算前后对比阶位，告诉前端是否需要播放「升阶」提示
         int afterLevel = levelIndexOf(nvl(action.getOverview().getEmotion()));
         action.setLevelUp(afterLevel > beforeLevel);
         action.setLevelTitle(action.getOverview().getLevelTitle());
+        // 附上按难度分档的红线仙点评与委托方答谢，前端据此弹出「结缘文书」
+        action.setRemark(pick(remarkPool(nvl(task.getDifficulty()))));
+        action.setClientWord(pick(CLIENT_THANKS));
         return action;
     }
 
@@ -375,6 +460,20 @@ public class TaskServiceImpl extends ServiceImpl<RedLineTaskMapper, RedLineTask>
     private static String difficultyText(int difficulty) {
         int idx = Math.max(1, Math.min(3, difficulty)) - 1;
         return DIFFICULTY_TEXT[idx];
+    }
+
+    /** 从文案池随机挑一条 */
+    private static String pick(String[] pool) {
+        return pool[java.util.concurrent.ThreadLocalRandom.current().nextInt(pool.length)];
+    }
+
+    /** 按任务难度取对应档位的点评池：1 轻缘 / 2 深缘 / 3 宿缘 */
+    private static String[] remarkPool(int difficulty) {
+        switch (Math.max(1, Math.min(3, difficulty))) {
+            case 3: return REMARKS_FATE;
+            case 2: return REMARKS_DEEP;
+            default: return REMARKS_LIGHT;
+        }
     }
 
     private static List<String> splitTags(String tags) {
