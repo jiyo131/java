@@ -1,8 +1,20 @@
 // 后台管理接口层：独立登录态（ss_admin_token），与前台用户登录互不影响
 // 请求层逻辑与 http.js 一致，仅 token / session 存储键不同
+import { ref } from 'vue'
+
 const BASE = '/api'
 const TOKEN_KEY = 'ss_admin_token'
 const SESSION_KEY = 'ss_admin_session'
+
+function readAvatar() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SESSION_KEY))
+    return (s && s.avatar) || ''
+  } catch { return '' }
+}
+
+/** 当前管理员头像（模块级共享响应式）：后台顶栏即时刷新 */
+export const adminAvatar = ref(readAvatar())
 
 export function adminGetToken() {
   return localStorage.getItem(TOKEN_KEY)
@@ -12,14 +24,30 @@ export function adminGetSession() {
   try { return JSON.parse(localStorage.getItem(SESSION_KEY)) } catch { return null }
 }
 
-export function adminSetSession(token, username, nickname) {
+export function adminSetSession(token, username, nickname, avatar) {
+  const av = avatar || ''
   localStorage.setItem(TOKEN_KEY, token)
-  localStorage.setItem(SESSION_KEY, JSON.stringify({ username, nickname: nickname || username }))
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ username, nickname: nickname || username, avatar: av }))
+  adminAvatar.value = av
+}
+
+/** 仅同步头像到已有管理员会话（登录态校验后拉取最新头像时用） */
+export function adminSaveAvatar(avatar) {
+  const av = avatar || ''
+  try {
+    const s = JSON.parse(localStorage.getItem(SESSION_KEY))
+    if (s) {
+      s.avatar = av
+      localStorage.setItem(SESSION_KEY, JSON.stringify(s))
+    }
+  } catch { /* 忽略 */ }
+  adminAvatar.value = av
 }
 
 export function adminClearSession() {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(SESSION_KEY)
+  adminAvatar.value = ''
 }
 
 function buildQuery(params) {
@@ -64,8 +92,8 @@ async function request(method, path, { body, params } = {}) {
 /** 管理员登录（仅登录，无注册） */
 export async function adminLogin(username, password) {
   const res = await request('POST', '/admin/auth/login', { body: { username, password } })
-  const { token, username: un, nickname } = res.data
-  adminSetSession(token, un, nickname)
+  const { token, username: un, nickname, avatar } = res.data
+  adminSetSession(token, un, nickname, avatar)
   return res.data
 }
 
@@ -73,6 +101,7 @@ export async function adminLogin(username, password) {
 export async function adminMe() {
   try {
     const res = await request('GET', '/admin/auth/me')
+    if (res && res.data) adminSaveAvatar(res.data.avatar)
     return res.data
   } catch {
     return null
@@ -314,5 +343,49 @@ export async function adminDeleteAuctionLot(id) {
  */
 export async function adminAuctionRecords(p = {}) {
   const res = await request('GET', '/admin/auction/records', { params: p })
+  return res.data
+}
+
+/* ===== 副本管理（「涂山秘境」副本数据） ===== */
+
+/**
+ * 副本列表（含关闭的副本）
+ * @param {object} p { keyword, status(-1 全部/1 开放/0 关闭), page, size }
+ */
+export async function adminDungeons(p = {}) {
+  const res = await request('GET', '/admin/dungeon/list', { params: p })
+  return res.data
+}
+
+/** 新增副本 */
+export async function adminCreateDungeon(d) {
+  const res = await request('POST', '/admin/dungeon', { body: d })
+  return res.data
+}
+
+/** 修改副本（编码不可改） */
+export async function adminUpdateDungeon(id, d) {
+  const res = await request('PUT', `/admin/dungeon/${id}`, { body: d })
+  return res.data
+}
+
+/** 开放 / 关闭副本 */
+export async function adminDungeonStatus(id, status) {
+  const res = await request('PUT', `/admin/dungeon/${id}/status`, { body: { status } })
+  return res.data
+}
+
+/** 删除副本（已有对战记录时后端拒绝） */
+export async function adminDeleteDungeon(id) {
+  const res = await request('DELETE', `/admin/dungeon/${id}`)
+  return res.data
+}
+
+/**
+ * 对战记录列表（新纪录在前）
+ * @param {object} p { status(-1 全部/2 通关/3 阵亡/4 撤退), dungeonId, page, size }
+ */
+export async function adminDungeonRecords(p = {}) {
+  const res = await request('GET', '/admin/dungeon/records', { params: p })
   return res.data
 }

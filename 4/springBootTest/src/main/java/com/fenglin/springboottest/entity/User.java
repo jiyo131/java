@@ -23,6 +23,9 @@ public class User {
     /** 昵称 */
     private String nickname;
 
+    /** 头像路径（/avatars/xxx.jpg 预设图，或 data:image/...;base64 本地上传） */
+    private String avatar;
+
     /** 状态：1 正常 / 0 停用（停用后无法登录前后台） */
     private Integer status;
 

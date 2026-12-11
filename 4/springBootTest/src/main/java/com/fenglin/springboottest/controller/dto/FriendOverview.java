@@ -37,6 +37,9 @@ public class FriendOverview {
 
         private String nickname;
 
+        /** 头像路径（/avatars/xxx.jpg 或 data:image/...;base64），无则 null */
+        private String avatar;
+
         /** 修炼阵营：1 修士 / 2 妖族 */
         private Integer camp;
 
@@ -72,6 +75,9 @@ public class FriendOverview {
         private String username;
 
         private String nickname;
+
+        /** 头像路径（/avatars/xxx.jpg 或 data:image/...;base64），无则 null */
+        private String avatar;
 
         private Integer camp;
 

@@ -30,12 +30,18 @@
         <RouterLink class="ad-tab" :class="{ active: $route.name === 'admin-auction' }" to="/admin/auction">
           拍卖管理
         </RouterLink>
+        <RouterLink class="ad-tab" :class="{ active: $route.name === 'admin-dungeon' }" to="/admin/dungeon">
+          副本管理
+        </RouterLink>
       </nav>
 
       <span class="ad-spacer"></span>
 
       <div class="ad-user">
-        <span class="ad-avatar">{{ avatarChar }}</span>
+        <span class="ad-avatar">
+          <img v-if="adminAvatar" class="avatar-img" :src="adminAvatar" alt="" @error="$event.target.style.display = 'none'" />
+          <template v-else>{{ avatarChar }}</template>
+        </span>
         <span class="ad-name">{{ nickname }}</span>
         <button class="ad-link" @click="goHome">← 返回首页</button>
         <button class="ad-link danger" @click="doLogout">退出后台</button>
@@ -63,7 +69,7 @@
 <script setup>
 import { computed, onMounted, provide, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { adminOverview, adminGetSession, adminMe, adminLogout } from '../../api/admin.js'
+import { adminOverview, adminGetSession, adminMe, adminLogout, adminAvatar } from '../../api/admin.js'
 
 const router = useRouter()
 
@@ -77,7 +83,8 @@ const stats = ref({
   userTotal: 0, userOnline: 0,
   taskTotal: 0, taskOnline: 0,
   shopTotal: 0, shopOnline: 0,
-  auctionTotal: 0, auctionOnline: 0
+  auctionTotal: 0, auctionOnline: 0,
+  dungeonTotal: 0, dungeonOnline: 0
 })
 
 const statCards = computed(() => [
@@ -91,6 +98,8 @@ const statCards = computed(() => [
   { key: 'shopOnline', icon: '🛍️', label: '上架商品', value: stats.value.shopOnline },
   { key: 'auction', icon: '🔨', label: '拍品总数', value: stats.value.auctionTotal },
   { key: 'auctionOnline', icon: '⚔️', label: '在拍拍品', value: stats.value.auctionOnline },
+  { key: 'dungeon', icon: '🗺️', label: '副本总数', value: stats.value.dungeonTotal },
+  { key: 'dungeonOnline', icon: '🎯', label: '开放副本', value: stats.value.dungeonOnline },
   { key: 'user', icon: '👥', label: '账号数', value: stats.value.userTotal },
   { key: 'userOnline', icon: '🧑', label: '正常账号', value: stats.value.userOnline },
   { key: 'view', icon: '👁️', label: '累计浏览量', value: stats.value.viewTotal },
@@ -166,9 +175,10 @@ function doLogout() {
 .ad-user{display:flex;align-items:center;gap:12px}
 .ad-avatar{
   width:30px;height:30px;border-radius:50%;display:grid;place-items:center;
-  font-size:13px;font-weight:700;color:#451020;
+  font-size:13px;font-weight:700;color:#451020;position:relative;overflow:hidden;flex:none;
   background:linear-gradient(135deg,var(--gold-2),var(--gold));
 }
+.ad-avatar .avatar-img{object-fit:cover}
 .ad-name{font-size:13px;color:var(--text)}
 .ad-link{
   background:transparent;border:1px solid var(--panel-line);border-radius:9px;

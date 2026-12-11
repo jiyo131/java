@@ -73,6 +73,7 @@ public class ProfileServiceImpl implements ProfileService {
         vo.setUsername(user.getUsername());
         vo.setNickname(user.getNickname() == null || user.getNickname().isEmpty()
                 ? user.getUsername() : user.getNickname());
+        vo.setAvatar(user.getAvatar());
         vo.setCamp(camp);
         vo.setCampText(camp == CAMP_DEMON ? "妖族" : "修士");
         vo.setEmotion(ov.getEmotion());
@@ -123,6 +124,47 @@ public class ProfileServiceImpl implements ProfileService {
         }
         return profile(userId);
     }
+
+    @Override
+    public ProfileVo setAvatar(Long userId, String avatar) {
+        User user = userId == null ? null : userMapper.selectById(userId);
+        if (user == null) {
+            throw new IllegalStateException("账号不存在或已失效");
+        }
+        // 头像允许：null（清空回退文字）/ 预设路径 /avatars/xxx.jpg / 本地上传 data:image/...;base64
+        String normalized = normalizeAvatar(avatar);
+        // 注意：MyBatis-Plus updateById 默认跳过 null 字段，清空头像时用 UpdateWrapper 显式 set null
+        userMapper.update(null, Wrappers.<User>lambdaUpdate()
+                .eq(User::getId, userId)
+                .set(User::getAvatar, normalized));
+        return profile(userId);
+    }
+
+    /**
+     * 头像值校验与规整：
+     * - null / 空串 / "null" → 返回 null（清空，前端回退昵称首字）
+     * - 预设图：仅允许 /avatars/ 开头且不含路径穿越，形如 /avatars/tushan-honghong.jpg
+     * - 上传图：仅允许 data:image/png|jpeg|jpg|gif|webp;base64, 开头且长度受限
+     * - 其余拒绝
+     */
+    private static String normalizeAvatar(String avatar) {
+        if (avatar == null) return null;
+        String v = avatar.trim();
+        if (v.isEmpty() || "null".equalsIgnoreCase(v)) return null;
+        if (v.startsWith("/avatars/") && !v.contains("..") && !v.contains("\\")
+                && v.length() <= 255 && v.matches("/avatars/[A-Za-z0-9_\\-.]+\\.(jpg|jpeg|png|gif|webp)")) {
+            return v;
+        }
+        if (v.startsWith("data:image/") && v.contains(";base64,")
+                && v.matches("data:image/(png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+")
+                && v.length() <= MAX_AVATAR_DATA_LEN) {
+            return v;
+        }
+        throw new IllegalStateException("头像格式不正确，请选择预设头像或上传图片");
+    }
+
+    /** base64 头像最大长度（约 120KB 二进制），防止超大 payload 撑爆数据库 */
+    private static final int MAX_AVATAR_DATA_LEN = 160_000;
 
     /* ================= 内部辅助 ================= */
 

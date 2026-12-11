@@ -33,6 +33,9 @@ public class TaskLeaderboard {
 
         private String nickname;
 
+        /** 头像路径（/avatars/xxx.jpg 或 data:image/...;base64），无则 null */
+        private String avatar;
+
         /** 累计完成委托数 */
         private Integer completedCount = 0;
 

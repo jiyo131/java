@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS star_user (
   username    VARCHAR(32)  NOT NULL                COMMENT '账号',
   password    VARCHAR(128) NOT NULL                COMMENT '密码（明文存储）',
   nickname    VARCHAR(64)  DEFAULT NULL            COMMENT '昵称',
+  avatar      TEXT         DEFAULT NULL            COMMENT '头像：/avatars/xxx.jpg 预设图 或 data:image/...;base64 上传图',
   status      TINYINT      NOT NULL DEFAULT 1      COMMENT '状态：1 正常 / 0 停用（停用后无法登录）',
   permission  TINYINT      NOT NULL DEFAULT 1      COMMENT '权限：1 默认权限 / 0 管理员权限（0 才能看到并登录后台管理系统）',
   created_at  DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
@@ -186,6 +187,11 @@ CREATE TABLE IF NOT EXISTS star_user_cultivation (
   updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='红线仙修为（境界驱动）';
+
+-- 10.1) 用户头像列迁移（2026-12-11 新增，幂等） -------------------------------
+-- 已有该列时报 Duplicate column，由 spring.sql.init.continue-on-error=true 忽略。
+ALTER TABLE star_user
+  ADD COLUMN avatar TEXT DEFAULT NULL COMMENT '头像：/avatars/xxx.jpg 预设图 或 data:image/...;base64 上传图' AFTER nickname;
 
 -- 11) 图标图片化迁移（2026-11-20 新增，幂等） --------------------------------
 -- 为任务 / 商品表补 icon 图片列。已有该列时会报 Duplicate column 错误，
@@ -303,3 +309,52 @@ CREATE TABLE IF NOT EXISTS star_auction_deal (
   KEY idx_deal_winner (winner_user_id),
   KEY idx_deal_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='拍卖行成交/流拍留档';
+
+-- 18) 副本模板（2026-12-11 新增，独立页面 /dungeon） -------------------------
+-- 副本 = 一场对战模板：boss 属性 + 境界门槛 + 每日次数 + 通关奖励。
+-- min_cultivation 为该副本的累计修为门槛（境界由 RealmLadder 换算成境界名展示）。
+CREATE TABLE IF NOT EXISTS star_dungeon (
+  id                 BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+  code               VARCHAR(48)  NOT NULL                COMMENT '副本编码（唯一，便于脚本引用）',
+  name               VARCHAR(64)  NOT NULL                COMMENT '副本名称',
+  subtitle           VARCHAR(128) DEFAULT NULL            COMMENT '副标题 / 一句话说明',
+  description        VARCHAR(500) DEFAULT NULL            COMMENT '副本详情',
+  boss_name          VARCHAR(64)  NOT NULL                COMMENT '首领名称',
+  boss_glyph         VARCHAR(16)  DEFAULT NULL            COMMENT '首领图标（emoji），boss_icon 为空时回退',
+  boss_icon          VARCHAR(255) DEFAULT NULL            COMMENT '首领立绘路径（public/avatars 下的图片）',
+  boss_color         VARCHAR(16)  DEFAULT NULL            COMMENT '副本主色（#RRGGBB），驱动卡片与血条光效',
+  boss_hp            INT          NOT NULL DEFAULT 200    COMMENT '首领血量',
+  boss_atk           INT          NOT NULL DEFAULT 12     COMMENT '首领基础攻击（每回合 +8% 狂怒，最高 2.5 倍）',
+  min_cultivation    INT          NOT NULL DEFAULT 0      COMMENT '进入门槛（累计修为）',
+  reward_emotion     INT          NOT NULL DEFAULT 0      COMMENT '通关奖励情绪值',
+  reward_cultivation INT          NOT NULL DEFAULT 0      COMMENT '通关奖励修为',
+  daily_limit        INT          NOT NULL DEFAULT 3      COMMENT '每日挑战次数',
+  sort_no            INT          NOT NULL DEFAULT 0      COMMENT '排序（小值优先）',
+  status             TINYINT      NOT NULL DEFAULT 1      COMMENT '状态：1 开放 / 0 关闭',
+  created_at         DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_dungeon_code (code),
+  KEY idx_dungeon_status (status, sort_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='涂山秘境副本模板';
+
+-- 19) 副本对战记录（每场一行，服务端权威推进） --------------------------------
+-- status：1 战斗中 / 2 通关 / 3 阵亡 / 4 撤退。
+-- 战斗过程不由前端上报伤害，全部由后端按回合结算，前端只发「这一回合用什么招式」。
+CREATE TABLE IF NOT EXISTS star_dungeon_run (
+  id            BIGINT   NOT NULL AUTO_INCREMENT COMMENT '主键',
+  user_id       BIGINT   NOT NULL                COMMENT '挑战者 id',
+  dungeon_id    BIGINT   NOT NULL                COMMENT '副本 id',
+  player_hp     INT      NOT NULL DEFAULT 0      COMMENT '我方剩余血量',
+  player_max_hp INT      NOT NULL DEFAULT 0      COMMENT '我方血量上限（按修为换算）',
+  boss_hp       INT      NOT NULL DEFAULT 0      COMMENT '首领剩余血量',
+  boss_max_hp   INT      NOT NULL DEFAULT 0      COMMENT '首领血量上限',
+  round_no      INT      NOT NULL DEFAULT 0      COMMENT '已进行回合数',
+  status        TINYINT  NOT NULL DEFAULT 1      COMMENT '1 战斗中 / 2 通关 / 3 阵亡 / 4 撤退',
+  damage_dealt  INT      NOT NULL DEFAULT 0      COMMENT '累计造成伤害',
+  damage_taken  INT      NOT NULL DEFAULT 0      COMMENT '累计受到伤害',
+  created_at    DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '开始时间',
+  finished_at   DATETIME DEFAULT NULL            COMMENT '结束时间',
+  PRIMARY KEY (id),
+  KEY idx_run_user (user_id, status),
+  KEY idx_run_dungeon (dungeon_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='副本对战记录';

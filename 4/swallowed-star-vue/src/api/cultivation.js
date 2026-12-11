@@ -7,7 +7,7 @@ export async function fetchCultivation() {
   return res.data
 }
 
-/** 每日打坐（每自然日一次，随机 5-12 修为） */
+/** 每日打坐（每自然日一次，随机 40-80 修为 + 60-100 情绪值） */
 export async function meditate() {
   const res = await request('POST', '/cultivation/meditate')
   return res.data

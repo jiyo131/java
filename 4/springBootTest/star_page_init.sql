@@ -1,18 +1,17 @@
 -- ============================================================================
--- 涂山红线 · 页面数据独立建表脚本（star_page_init.sql）
--- ----------------------------------------------------------------------------
--- 作用：一键初始化「涂山人物志」首页全部页面数据 —— 建库 + 建表 + 种子数据
--- 内容：CREATE DATABASE swallowed_star
---       + 7 张表（分类 / 档案 / 检索日志 / 用户 / 任务 / 接取记录 / 情绪值）
---       + 种子数据：4 个分类、18 位人物档案、10 桩红线委托、演示账号 admin
--- 用法：mysql -uroot -p123456 --default-character-set=utf8mb4 < star_page_init.sql
--- 特性：全幂等（CREATE TABLE IF NOT EXISTS + INSERT IGNORE），可重复执行不产生脏数据
--- 说明：与后端启动初始化（springBootTest schema.sql / data.sql）内容保持一致，
---       独立使用时无需启动后端即可完成页面数据建表；登录页口令 admin / 123456
--- 生成：2026-11-04
+-- 涂山人物志 · 独立交付版建库脚本（自动生成，勿手改）
+-- 生成方式: springBootTest/build_page_init.py（拼接 schema.sql + data.sql）
+-- 内容: CREATE DATABASE swallowed_star + 全部 18 张表 DDL + 全部种子数据
+--       （4 分类 / 18 档案 / 10 委托 / 12 商品 / 6 拍品 / 5 副本 等）
+--       + 演示账号 admin（明文密码，口令 123456，管理员权限）
+-- 用法: mysql -uroot -p123456 --default-character-set=utf8mb4 < star_page_init.sql
+-- 全幂等: CREATE TABLE IF NOT EXISTS + INSERT IGNORE，重复执行不产生重复数据。
+--        （老库补列用的 ALTER 已剥离——建表 DDL 已含全部列，重新执行不会因
+--          Duplicate column 中断；老库升级请交给后端启动时的幂等迁移。）
+-- 注意: 后端 schema.sql / data.sql 修改后，需重新运行生成脚本同步本文件。
 -- ============================================================================
 
-CREATE DATABASE IF NOT EXISTS swallowed_star DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+CREATE DATABASE IF NOT EXISTS swallowed_star DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_general_ci;
 USE swallowed_star;
 
 -- ============================================================================
@@ -90,8 +89,11 @@ CREATE TABLE IF NOT EXISTS star_search_log (
 CREATE TABLE IF NOT EXISTS star_user (
   id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
   username    VARCHAR(32)  NOT NULL                COMMENT '账号',
-  password    VARCHAR(128) NOT NULL                COMMENT '密码（BCrypt 加密存储）',
+  password    VARCHAR(128) NOT NULL                COMMENT '密码（明文存储）',
   nickname    VARCHAR(64)  DEFAULT NULL            COMMENT '昵称',
+  avatar      TEXT         DEFAULT NULL            COMMENT '头像：/avatars/xxx.jpg 预设图 或 data:image/...;base64 上传图',
+  status      TINYINT      NOT NULL DEFAULT 1      COMMENT '状态：1 正常 / 0 停用（停用后无法登录）',
+  permission  TINYINT      NOT NULL DEFAULT 1      COMMENT '权限：1 默认权限 / 0 管理员权限（0 才能看到并登录后台管理系统）',
   created_at  DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   PRIMARY KEY (id),
   UNIQUE KEY uk_username (username)
@@ -107,6 +109,7 @@ CREATE TABLE IF NOT EXISTS star_redline_task (
   description VARCHAR(500) DEFAULT NULL            COMMENT '委托详情',
   client      VARCHAR(48)  DEFAULT NULL            COMMENT '委托方',
   glyph       VARCHAR(16)  DEFAULT NULL            COMMENT '任务图标（emoji）',
+  icon        VARCHAR(255) DEFAULT NULL            COMMENT '任务图标图片路径，icon 为空时回退 glyph',
   color       VARCHAR(16)  DEFAULT NULL            COMMENT '任务主色（#RRGGBB）',
   difficulty  TINYINT      NOT NULL DEFAULT 1      COMMENT '难度：1 轻缘 / 2 深缘 / 3 宿缘',
   reward      INT          NOT NULL DEFAULT 10     COMMENT '完成可得情绪值',
@@ -143,13 +146,223 @@ CREATE TABLE IF NOT EXISTS star_user_emotion (
   emotion         INT      NOT NULL DEFAULT 0      COMMENT '当前情绪值',
   total_gain      INT      NOT NULL DEFAULT 0      COMMENT '累计获得情绪值',
   completed_count INT      NOT NULL DEFAULT 0      COMMENT '累计完成委托数',
+  camp            TINYINT  NOT NULL DEFAULT 1      COMMENT '修炼阵营：1 修士 / 2 妖族',
   updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='红线仙情绪值';
 
--- ============================================================================
--- 种子数据（与 data.sql 一致，INSERT IGNORE 幂等）
--- ============================================================================
+-- 8) 兑换商店商品 -----------------------------------------------------------
+-- 苦情树旁的小铺：法宝 / 丹药 / 功法三柜，以情绪值为通货。
+-- price 为兑换所需情绪值；stock=-1 表示不限量，>=0 表示剩余库存（兑一次减一）。
+CREATE TABLE IF NOT EXISTS star_shop_item (
+  id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+  code        VARCHAR(48)  NOT NULL                COMMENT '商品编码（唯一，便于脚本引用）',
+  category    VARCHAR(16)  NOT NULL                COMMENT '分类：fabao 法宝 / danyao 丹药 / gongfa 功法',
+  name        VARCHAR(64)  NOT NULL                COMMENT '商品名称',
+  subtitle    VARCHAR(128) DEFAULT NULL            COMMENT '副标题 / 一句话说明',
+  description VARCHAR(500) DEFAULT NULL            COMMENT '商品详情',
+  glyph       VARCHAR(16)  DEFAULT NULL            COMMENT '商品图标（emoji）',
+  icon        VARCHAR(255) DEFAULT NULL            COMMENT '商品图标图片路径，icon 为空时回退 glyph',
+  color       VARCHAR(16)  DEFAULT NULL            COMMENT '商品主色（#RRGGBB），驱动前端卡片光效',
+  price       INT          NOT NULL DEFAULT 10     COMMENT '兑换所需情绪值',
+  exp_gain    INT          NOT NULL DEFAULT 0      COMMENT '服用/参悟可得修为（0 表示不可服用，如法宝）',
+  stock       INT          NOT NULL DEFAULT -1     COMMENT '剩余库存，-1 不限量',
+  tags        VARCHAR(255) DEFAULT NULL            COMMENT '关键词标签，英文逗号分隔',
+  sort_no     INT          NOT NULL DEFAULT 0      COMMENT '排序（小值优先）',
+  status      TINYINT      NOT NULL DEFAULT 1      COMMENT '状态：1 上架 / 0 下架',
+  created_at  DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_item_code (code),
+  KEY idx_item_cat (category, status, sort_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='兑换商店商品表';
+
+-- 9) 兑换记录 ---------------------------------------------------------------
+-- 只增不改：兑换即扣情绪值并落一条记录；库存不为 -1 时同步减一。
+-- 丹药 / 功法可在「我的主页」服用转为修为：used 1 未使用 / 2 已服用。
+CREATE TABLE IF NOT EXISTS star_shop_record (
+  id         BIGINT   NOT NULL AUTO_INCREMENT COMMENT '主键',
+  user_id    BIGINT   NOT NULL                COMMENT '兑换人 id',
+  item_id    BIGINT   NOT NULL                COMMENT '商品 id',
+  price      INT      NOT NULL DEFAULT 0      COMMENT '成交时消耗的情绪值',
+  used       TINYINT  NOT NULL DEFAULT 1      COMMENT '1 未使用 / 2 已服用（法宝无服用概念，恒为 1）',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '兑换时间',
+  PRIMARY KEY (id),
+  KEY idx_shop_record_user (user_id, item_id),
+  KEY idx_shop_record_item (item_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='兑换商店兑换记录';
+
+-- 10) 用户修为（2026-11-16 新增） --------------------------------------------
+-- 境界（修士/妖族两线）改由「累计修为」驱动，与情绪值（商店货币）彻底分离：
+--   total_cultivation 只增不减，境界永不回退；
+--   修为来源：每日打坐（meditate_date 记录最近打坐日，一天一次）+ 服用丹药/参悟功法。
+CREATE TABLE IF NOT EXISTS star_user_cultivation (
+  user_id           BIGINT   NOT NULL                COMMENT '用户 id（主键）',
+  total_cultivation INT      NOT NULL DEFAULT 0      COMMENT '累计修为（境界依据，只增不减）',
+  meditate_date     DATE     DEFAULT NULL            COMMENT '最近一次打坐日期（判每日一次）',
+  meditate_count    INT      NOT NULL DEFAULT 0      COMMENT '累计打坐次数',
+  updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='红线仙修为（境界驱动）';
+
+-- 10.1) 用户头像列迁移（2026-12-11 新增，幂等） -------------------------------
+
+-- 12) 涂山小游戏战绩（2026-11-20 新增） --------------------------------------
+-- 目前仅打地鼠（game_key='whack'）：每局结束结算一次情绪值，
+-- 服务端按本表统计当日局数做限次（每日 3 局），防刷上限在 GameService 校验。
+CREATE TABLE IF NOT EXISTS star_game_record (
+  id          BIGINT   NOT NULL AUTO_INCREMENT COMMENT '主键',
+  user_id     BIGINT   NOT NULL                COMMENT '用户 id',
+  game_key    VARCHAR(32) NOT NULL DEFAULT 'whack' COMMENT '游戏标识：whack 打地鼠',
+  score       INT      NOT NULL DEFAULT 0      COMMENT '本局得分',
+  hits        INT      NOT NULL DEFAULT 0      COMMENT '命中次数',
+  golden_hits INT      NOT NULL DEFAULT 0      COMMENT '金狐命中次数',
+  duration_ms INT      NOT NULL DEFAULT 0      COMMENT '本局时长（毫秒）',
+  reward      INT      NOT NULL DEFAULT 0      COMMENT '实得情绪值',
+  created_at  DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (id),
+  KEY idx_user_created (user_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='涂山小游戏战绩';
+
+-- 13) 好友关系（2026-11-23 新增，我的主页·红线挚友） -------------------------
+-- 双向存储：A 与 B 成为好友时写 (A,B) 与 (B,A) 两行，查「我的好友」只扫 user_id。
+CREATE TABLE IF NOT EXISTS star_friend (
+  id         BIGINT   NOT NULL AUTO_INCREMENT COMMENT '主键',
+  user_id    BIGINT   NOT NULL                COMMENT '归属用户 id',
+  friend_id  BIGINT   NOT NULL                COMMENT '好友用户 id',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '结缘时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_user_friend (user_id, friend_id),
+  KEY idx_friend_of (friend_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='红线挚友（好友关系，双向两行）';
+
+-- 14) 好友申请 ---------------------------------------------------------------
+-- 同一方向的申请只有一条记录（uk_req）：同意后落 star_friend 两行并把 status 置 2；
+-- 拒绝把 status 置 3、撤回删除记录，被拒后可再次发起（复用原记录改回待处理）。
+CREATE TABLE IF NOT EXISTS star_friend_request (
+  id           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+  from_user_id BIGINT       NOT NULL                COMMENT '发起人 id',
+  to_user_id   BIGINT       NOT NULL                COMMENT '接收人 id',
+  message      VARCHAR(128) DEFAULT NULL            COMMENT '申请留言',
+  status       TINYINT      NOT NULL DEFAULT 1      COMMENT '1 待处理 / 2 已同意 / 3 已拒绝',
+  created_at   DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '发起时间',
+  handled_at   DATETIME     DEFAULT NULL            COMMENT '处理时间（同意/拒绝）',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_req (from_user_id, to_user_id),
+  KEY idx_req_to (to_user_id, status),
+  KEY idx_req_from (from_user_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='好友申请';
+
+-- 15) 涂山拍卖行 · 拍品（2026-11-23 新增，独立页面 /auction，导航在「打地鼠」之后） ----
+-- 拍品即模板：base_price 底价 / step 加价幅度 / buyout_price 一口价（0 = 无一口价）/
+-- duration_min 每场时长（分钟）。runtime 三字段是当前场次状态：current_price 当前价
+-- （首价 = 底价，此后每次 ≥ 当前价 + step）、leader_user_id 当前领先者、end_time 结拍时间。
+-- 结拍（end_time <= now）懒结算：有领先者 → 竞价成交落 star_auction_deal；无人出价 → 流拍；
+-- 结算后立刻开下一场（current_price=base_price，leader 清空，end_time=now+duration_min），永不断档。
+CREATE TABLE IF NOT EXISTS star_auction_lot (
+  id            BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+  code          VARCHAR(48)  NOT NULL                COMMENT '拍品编码（唯一，便于脚本引用）',
+  name          VARCHAR(64)  NOT NULL                COMMENT '拍品名称',
+  subtitle      VARCHAR(128) DEFAULT NULL            COMMENT '副标题 / 一句话说明',
+  description   VARCHAR(500) DEFAULT NULL            COMMENT '拍品详情',
+  glyph         VARCHAR(16)  DEFAULT NULL            COMMENT '拍品图标（emoji）',
+  icon          VARCHAR(255) DEFAULT NULL            COMMENT '拍品图标图片路径，icon 为空时回退 glyph',
+  color         VARCHAR(16)  DEFAULT NULL            COMMENT '拍品主色（#RRGGBB），驱动前端卡片光效',
+  base_price    INT          NOT NULL DEFAULT 10     COMMENT '底价（首拍最低出价）',
+  step          INT          NOT NULL DEFAULT 10     COMMENT '加价幅度（每次出价至少 +step）',
+  buyout_price  INT          NOT NULL DEFAULT 0      COMMENT '一口价（0 = 不设一口价）',
+  duration_min  INT          NOT NULL DEFAULT 60     COMMENT '每场拍卖时长（分钟）',
+  tags          VARCHAR(255) DEFAULT NULL            COMMENT '关键词标签，英文逗号分隔',
+  sort_no       INT          NOT NULL DEFAULT 0      COMMENT '排序（小值优先）',
+  status        TINYINT      NOT NULL DEFAULT 1      COMMENT '状态：1 上架 / 0 下架',
+  current_price INT          NOT NULL DEFAULT 0      COMMENT '当前场次最高价（开拍时重置为底价）',
+  leader_user_id BIGINT      DEFAULT NULL            COMMENT '当前领先者用户 id（无人出价为 NULL）',
+  end_time      DATETIME     DEFAULT NULL            COMMENT '当前场次结拍时间',
+  created_at    DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_lot_code (code),
+  KEY idx_lot_status (status, sort_no),
+  KEY idx_lot_end (end_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='涂山拍卖行拍品（模板+当前场次状态）';
+
+-- 16) 拍卖出价流水 -----------------------------------------------------------
+-- 只增不改：每次有效出价落一条（出价即扣情绪值，被超越全额退款，退款不落此表）。
+CREATE TABLE IF NOT EXISTS star_auction_bid (
+  id         BIGINT   NOT NULL AUTO_INCREMENT COMMENT '主键',
+  lot_id     BIGINT   NOT NULL                COMMENT '拍品 id',
+  user_id    BIGINT   NOT NULL                COMMENT '出价人 id',
+  amount     INT      NOT NULL DEFAULT 0      COMMENT '出价（情绪值）',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '出价时间',
+  PRIMARY KEY (id),
+  KEY idx_bid_lot (lot_id, created_at),
+  KEY idx_bid_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='拍卖行出价流水';
+
+-- 17) 拍卖成交 / 流拍留档 ------------------------------------------------------
+-- 只增不改：结拍懒结算或一口价成交时落一条。deal_type：1 竞价成交 / 2 一口价 / 3 流拍。
+-- 「我的夺宝」= winner_user_id = 我的 1/2 记录；流拍仅作行史，winner 为 NULL。
+CREATE TABLE IF NOT EXISTS star_auction_deal (
+  id            BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
+  lot_id        BIGINT      NOT NULL                COMMENT '拍品 id',
+  name          VARCHAR(64) NOT NULL                COMMENT '拍品名称快照（轮转重开后 lot 行会复用）',
+  glyph         VARCHAR(16) DEFAULT NULL            COMMENT '拍品图标快照',
+  color         VARCHAR(16) DEFAULT NULL            COMMENT '拍品主色快照',
+  price         INT         NOT NULL DEFAULT 0      COMMENT '成交价（流拍为 0）',
+  deal_type     TINYINT     NOT NULL DEFAULT 1      COMMENT '1 竞价成交 / 2 一口价 / 3 流拍',
+  winner_user_id BIGINT     DEFAULT NULL            COMMENT '得主用户 id（流拍为 NULL）',
+  created_at    DATETIME    DEFAULT CURRENT_TIMESTAMP COMMENT '成交 / 流拍时间',
+  PRIMARY KEY (id),
+  KEY idx_deal_winner (winner_user_id),
+  KEY idx_deal_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='拍卖行成交/流拍留档';
+
+-- 18) 副本模板（2026-12-11 新增，独立页面 /dungeon） -------------------------
+-- 副本 = 一场对战模板：boss 属性 + 境界门槛 + 每日次数 + 通关奖励。
+-- min_cultivation 为该副本的累计修为门槛（境界由 RealmLadder 换算成境界名展示）。
+CREATE TABLE IF NOT EXISTS star_dungeon (
+  id                 BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+  code               VARCHAR(48)  NOT NULL                COMMENT '副本编码（唯一，便于脚本引用）',
+  name               VARCHAR(64)  NOT NULL                COMMENT '副本名称',
+  subtitle           VARCHAR(128) DEFAULT NULL            COMMENT '副标题 / 一句话说明',
+  description        VARCHAR(500) DEFAULT NULL            COMMENT '副本详情',
+  boss_name          VARCHAR(64)  NOT NULL                COMMENT '首领名称',
+  boss_glyph         VARCHAR(16)  DEFAULT NULL            COMMENT '首领图标（emoji），boss_icon 为空时回退',
+  boss_icon          VARCHAR(255) DEFAULT NULL            COMMENT '首领立绘路径（public/avatars 下的图片）',
+  boss_color         VARCHAR(16)  DEFAULT NULL            COMMENT '副本主色（#RRGGBB），驱动卡片与血条光效',
+  boss_hp            INT          NOT NULL DEFAULT 200    COMMENT '首领血量',
+  boss_atk           INT          NOT NULL DEFAULT 12     COMMENT '首领基础攻击（每回合 +8% 狂怒，最高 2.5 倍）',
+  min_cultivation    INT          NOT NULL DEFAULT 0      COMMENT '进入门槛（累计修为）',
+  reward_emotion     INT          NOT NULL DEFAULT 0      COMMENT '通关奖励情绪值',
+  reward_cultivation INT          NOT NULL DEFAULT 0      COMMENT '通关奖励修为',
+  daily_limit        INT          NOT NULL DEFAULT 3      COMMENT '每日挑战次数',
+  sort_no            INT          NOT NULL DEFAULT 0      COMMENT '排序（小值优先）',
+  status             TINYINT      NOT NULL DEFAULT 1      COMMENT '状态：1 开放 / 0 关闭',
+  created_at         DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_dungeon_code (code),
+  KEY idx_dungeon_status (status, sort_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='涂山秘境副本模板';
+
+-- 19) 副本对战记录（每场一行，服务端权威推进） --------------------------------
+-- status：1 战斗中 / 2 通关 / 3 阵亡 / 4 撤退。
+-- 战斗过程不由前端上报伤害，全部由后端按回合结算，前端只发「这一回合用什么招式」。
+CREATE TABLE IF NOT EXISTS star_dungeon_run (
+  id            BIGINT   NOT NULL AUTO_INCREMENT COMMENT '主键',
+  user_id       BIGINT   NOT NULL                COMMENT '挑战者 id',
+  dungeon_id    BIGINT   NOT NULL                COMMENT '副本 id',
+  player_hp     INT      NOT NULL DEFAULT 0      COMMENT '我方剩余血量',
+  player_max_hp INT      NOT NULL DEFAULT 0      COMMENT '我方血量上限（按修为换算）',
+  boss_hp       INT      NOT NULL DEFAULT 0      COMMENT '首领剩余血量',
+  boss_max_hp   INT      NOT NULL DEFAULT 0      COMMENT '首领血量上限',
+  round_no      INT      NOT NULL DEFAULT 0      COMMENT '已进行回合数',
+  status        TINYINT  NOT NULL DEFAULT 1      COMMENT '1 战斗中 / 2 通关 / 3 阵亡 / 4 撤退',
+  damage_dealt  INT      NOT NULL DEFAULT 0      COMMENT '累计造成伤害',
+  damage_taken  INT      NOT NULL DEFAULT 0      COMMENT '累计受到伤害',
+  created_at    DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '开始时间',
+  finished_at   DATETIME DEFAULT NULL            COMMENT '结束时间',
+  PRIMARY KEY (id),
+  KEY idx_run_user (user_id, status),
+  KEY idx_run_dungeon (dungeon_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='副本对战记录';
 
 -- ============================================================================
 -- 涂山人物志 · 首页种子数据
@@ -282,42 +495,133 @@ INSERT IGNORE INTO star_entry (id, category_id, name, alias, glyph, avatar, intr
 -- ============================================================================
 -- 红线仙任务告示板（首页「红线仙任务」）
 -- 固定 id 1-10，code 唯一；INSERT IGNORE 保证重复启动不产生脏数据。
--- reward = 完成可得情绪值；difficulty 1 轻缘 / 2 深缘 / 3 宿缘。
+-- reward = 完成可得情绪值，按品阶定档：difficulty 1 轻缘 500 / 2 深缘 1200 / 3 宿缘 2000。
 -- ============================================================================
 INSERT IGNORE INTO star_redline_task
-(id, code, title, subtitle, description, client, glyph, color, difficulty, reward, duration, scene, tags, sort_no, status) VALUES
+(id, code, title, subtitle, description, client, glyph, icon, color, difficulty, reward, duration, scene, tags, sort_no, status) VALUES
 (1, 'RL-001', '苦情树下的第一卦', '替一只迷路的小狐问一句姻缘', '有只刚化形的小狐妖在苦情树下转了三天，说什么也不肯开口问卦。她不缺姻缘，只缺一个敢替她问的人。带上红线仙令，替她摇一卦吧。',
- '涂山苏苏', '🦊', '#ff9eb5', 1, 12, '当日可成', '苦情树下', '姻缘,初见,问卦', 10, 1),
+ '涂山苏苏', '🦊', '/icons/task-rl-001.png', '#ff9eb5', 1, 500, '当日可成', '苦情树下', '姻缘,初见,问卦', 10, 1),
 
 (2, 'RL-002', '忘忧酒馆的旧账', '找回被撕走的那页红线记录', '忘忧酒馆的账本少了一页，上面记着一对夫妻的续缘凭证。容容说，账可以糊涂，缘不能。去酒馆后厨的酒坛堆里翻一翻。',
- '涂山容容', '🍶', '#e09bff', 2, 22, '限一日', '忘忧酒馆', '记录,酒馆,旧账', 20, 1),
+ '涂山容容', '🍶', '/icons/task-rl-002.png', '#e09bff', 2, 1200, '限一日', '忘忧酒馆', '记录,酒馆,旧账', 20, 1),
 
 (3, 'RL-003', '千年前的半截红线', '把断在轮回里的红线重新续上', '越山的那根红线只牵了一半，另一端在千年前就断了。要续上它，得先找到当年那个人留在苦情树根下的半枚铜钱。',
- '涂山红红', '🧵', '#ff5c7a', 3, 40, '三日为期', '苦情树根', '续缘,前世,红线', 30, 1),
+ '涂山红红', '🧵', '/icons/task-rl-003.png', '#ff5c7a', 3, 2000, '三日为期', '苦情树根', '续缘,前世,红线', 30, 1),
 
 (4, 'RL-004', '白月初的符箓残页', '追回被山风吹散的三张符纸', '某人画符时打了个喷嚏，三张新符被山风卷走，散在一气道盟的山道上。他嘴上说不必管，符却少一张都画不成阵。',
- '白月初', '🗡', '#ffc2cf', 1, 15, '半日', '一气道盟山门', '符箓,跑腿,叽叽喳喳', 40, 1),
+ '白月初', '🗡', '/icons/task-rl-004.png', '#ffc2cf', 1, 500, '半日', '一气道盟山门', '符箓,跑腿,叽叽喳喳', 40, 1),
 
 (5, 'RL-005', '红线仙的入门考核', '为一对别扭的小情侣牵一次线', '雅雅设的考核：城南那对小情侣明明互相惦记，却谁都不肯先低头。不许用法术，只许用嘴和腿，把他们牵到苦情树下。',
- '涂山雅雅', '🎴', '#ffd479', 2, 28, '两日', '涂山街头', '考核,牵线,实战', 50, 1),
+ '涂山雅雅', '🎴', '/icons/task-rl-005.png', '#ffd479', 2, 1200, '两日', '涂山街头', '考核,牵线,实战', 50, 1),
 
 (6, 'RL-006', '傲来国潮汐之约', '赶在潮水退去前把信送到', '东海傲来国，只有落潮那一刻礁石路才会浮出来。信要在潮水退尽之前交到岸边等了三年的那个人手里，误了时辰，路就没了。',
- '东方月初', '🌊', '#7fe7c9', 3, 45, '潮退为限', '傲来国海岸', '送信,潮汐,约定', 60, 1),
+ '东方月初', '🌊', '/icons/task-rl-006.png', '#7fe7c9', 3, 2000, '潮退为限', '傲来国海岸', '送信,潮汐,约定', 60, 1),
 
 (7, 'RL-007', '情蛊的解药', '替一位不敢开口的姑娘解开心结', '一位姑娘中了情蛊，蛊不伤人，只让她每夜梦见同一个人。解药不在药庐，在她自己那句始终没说出口的话里。',
- '无名小妖', '🪷', '#ff9eb5', 2, 26, '三日', '涂山药庐', '心结,情蛊,解药', 70, 1),
+ '无名小妖', '🪷', '/icons/task-rl-007.png', '#ff9eb5', 2, 1200, '三日', '涂山药庐', '心结,情蛊,解药', 70, 1),
 
 (8, 'RL-008', '涂山夜巡', '巡一遍山门，把闲散的执念送回原处', '入夜后的涂山最热闹，也最容易出事。提着灯走一圈山门，遇着不肯走的执念，就替它们指一条回去的路。',
- '涂山守卫', '🏮', '#f7b26b', 1, 18, '入夜起更', '涂山山门', '夜巡,守山,日常', 80, 1),
+ '涂山守卫', '🏮', '/icons/task-rl-008.png', '#f7b26b', 1, 500, '入夜起更', '涂山山门', '夜巡,守山,日常', 80, 1),
 
 (9, 'RL-009', '一气道盟的和谈书', '把涂山的和谈书送到道盟手上', '两界又起了些摩擦，涂山备下和谈书。路上不太平，送信的人得让道盟明白：这封信不是求和，是给两界都留一条退路。',
- '涂山容容', '📜', '#9fe8d6', 2, 30, '限两日', '一气道盟', '送信,和谈,两界', 90, 1),
+ '涂山容容', '📜', '/icons/task-rl-009.png', '#9fe8d6', 2, 1200, '限两日', '一气道盟', '送信,和谈,两界', 90, 1),
 
 (10, 'RL-010', '写给前世的一封信', '替红线仙写一封不必寄出的信', '苦情树下压着一封没写完的信，写信的人已经转世，忘了自己写过。红线仙的任务很简单：替他把最后一句补上。写完，情绪值最高。',
- '苦情树', '✉️', '#ffd9a0', 3, 50, '不限时', '苦情树下', '心事,前世,执笔', 100, 1);
+ '苦情树', '✉️', '/icons/task-rl-010.png', '#ffd9a0', 3, 2000, '不限时', '苦情树下', '心事,前世,执笔', 100, 1);
 
 -- ============================================================================
--- 演示账号（BCrypt 加密存储，明文口令 123456；后端启动时 DataInitializer 亦会自动补建）
+-- 兑换商店（法宝 / 丹药 / 功法 三柜，以情绪值为通货）
+-- 固定 id 1-12，code 唯一；INSERT IGNORE 保证重复启动不产生脏数据。
+-- price = 兑换所需情绪值；stock = -1 不限量 / >=0 限量。
+-- exp_gain = 服用（丹药）/参悟（功法）可得修为，0 表示不可服用（法宝为收藏品）。
 -- ============================================================================
-INSERT IGNORE INTO star_user (id, username, password, nickname) VALUES
-(1, 'admin', '$2a$10$e0a0ekCLXJtsYvU1uZmEC..3j2XuVqEyhQXV/c1z8SN4VdBDs4jla', '涂山红娘');
+INSERT IGNORE INTO star_shop_item
+(id, code, category, name, subtitle, description, glyph, icon, color, price, exp_gain, stock, tags, sort_no, status) VALUES
+(1, 'SHOP-FB-01', 'fabao', '天书残页', '苦情树亲赐 · 可窥一线姻缘', '涂山禁地的天书被风掀落了一页，纸上朱砂小字时隐时现。贴身收着，偶尔能在梦里看见与自己红线相连的另一端。',
+ '📖', '/icons/shop-fb-01.png', '#ffd479', 120, 0, -1, '天书,姻缘,涂山', 10, 1),
+
+(2, 'SHOP-FB-02', 'fabao', '王权剑（仿）', '道盟名剑的工坊仿制版', '王权家的剑开不了裂天，斩不断执念，但握在手里腰杆会直三分。适合新晋红线仙壮胆，也适合摆在案头镇纸。',
+ '⚔️', '/icons/shop-fb-02.png', '#9fc7ff', 200, 0, 30, '王权剑,道盟,仿制', 20, 1),
+
+(3, 'SHOP-FB-03', 'fabao', '虚空之泪挂坠', '留不住的人，至少留住一滴泪', '虚空之泪凝成的挂坠，据说戴上它，梦里能回到最想回去的那一天。涂山容容替客人挑礼物时，十次有八次选它。',
+ '💧', '/icons/shop-fb-03.png', '#e09bff', 260, 0, -1, '虚空之泪,挂坠,念想', 30, 1),
+
+(4, 'SHOP-FB-04', 'fabao', '灭妖神火符', '纯爱天成 · 一符镇妖邪', '东方灵族的灭妖神火封入符纸，遇险时燃符可保一夜平安。红线仙夜巡山门的必备之物，雅雅亲自批的头批。',
+ '🔥', '/icons/shop-fb-04.png', '#ff7a59', 320, 0, 20, '神火,符箓,防身', 40, 1),
+
+(5, 'SHOP-DY-01', 'danyao', '忘忧散', '一盏忘忧，暂别尘嚣', '涂山药庐的日常方子，不删记忆，只让心口那点酸涩钝上三晚。睡一觉醒来，明天还是能笑着牵线的。',
+ '🍵', '/icons/shop-dy-01.png', '#7fe7c9', 60, 15, -1, '忘忧,安神,药庐', 10, 1),
+
+(6, 'SHOP-DY-02', 'danyao', '定情丹', '一颗定心，红线更牢', '不是催情的丹，是定心的丹。服下后三日内心念澄明，替人牵线时能听清对方没说出口的那半句话。',
+ '💊', '/icons/shop-dy-02.png', '#ff9eb5', 110, 25, -1, '定情,心念,牵线', 20, 1),
+
+(7, 'SHOP-DY-03', 'danyao', '月华露', '月圆之夜凝的露，妖修至爱', '只在满月夜收集的月华露，妖族吐纳前饮下一滴，化形能稳三分。苏苏小时候被雅雅按头喝过整整一坛。',
+ '🌙', '/icons/shop-dy-03.png', '#ffe9a0', 150, 30, 40, '月华,妖修,化形', 30, 1),
+
+(8, 'SHOP-DY-04', 'danyao', '九转还魂丹', '涂山压箱底的救命丹', '药庐最深处那格才敢放的丹，一粒可吊住一缕将散的魂。库存极少，非紧急不许动，动用需容容点头。',
+ '🟡', '/icons/shop-dy-04.png', '#ffd9a0', 400, 80, 5, '还魂,救命,珍稀', 40, 1),
+
+(9, 'SHOP-GF-01', 'gongfa', '涂山御妖诀 · 入门卷', '涂山弟子第一课', '雅雅亲自校订的入门功法，从吐纳到结印一应俱全。苏苏当年练了三个月才让毛耳朵收回去，你可以更快一点。',
+ '🎋', '/icons/shop-gf-01.png', '#a0e8b0', 80, 20, -1, '涂山,御妖,入门', 10, 1),
+
+(10, 'SHOP-GF-02', 'gongfa', '虚空造物术 · 上卷', '无中生有，是套路也是本事', '月初的看家本领，凭空造物骗过半个妖界。上卷只教造杯茶、造把伞，造别的，得等下卷。',
+ '✨', '/icons/shop-gf-02.png', '#c7b7ff', 180, 35, -1, '虚空,造物,月初', 20, 1),
+
+(11, 'SHOP-GF-03', 'gongfa', '续缘术 · 释义本', '红线仙的看家法术，先学理论', '把断掉的红线重新续上，是涂山最大的秘密。释义本只讲原理不做演示——真正施展续缘术，需要一颗完整的苦情之心。',
+ '🧵', '/icons/shop-gf-03.png', '#ff5c7a', 300, 50, 10, '续缘,红线,秘术', 30, 1),
+
+(12, 'SHOP-GF-04', 'gongfa', '纯爱天成（残卷）', '东方灵血激发的至高神通', '记载着「灭妖神火·纯爱天成」起手式的残卷，缺了后一半。缺的部分要靠自己的故事补全——这很狐妖。',
+ '📕', '/icons/shop-gf-04.png', '#ff9eb5', 480, 80, 3, '纯爱天成,神火,残卷', 40, 1);
+
+-- ============================================================================
+-- 涂山拍卖行拍品（2026-11-23 新增，独立页面 /auction）
+-- 拍品即模板，INSERT IGNORE 幂等；runtime 状态（current_price / leader / end_time）
+-- 由 AuctionService 懒结算 + 轮转开拍维护，种子 end_time 过期也无妨（结算后自动开新场）。
+-- ============================================================================
+INSERT IGNORE INTO star_auction_lot
+(id, code, name, subtitle, description, glyph, icon, color, base_price, step, buyout_price, duration_min, tags, sort_no, status, current_price, leader_user_id, end_time) VALUES
+(1, 'AU-LOT-01', '苦情巨树的一缕情丝', '苦情树亲赐 · 万中挑一', '每整点由雅雅亲手从苦情巨树上摘下一缕最亮的情丝，装在琉璃匣里。传说握着它入睡，能梦见红线另一端的人此刻在做的事。',
+ '🪢', '/icons/au-lot-01.png', '#ff9eb5', 60, 10, 300, 30, '情丝,苦情树,雅雅', 10, 1, 60, NULL, NOW() + INTERVAL 30 MINUTE),
+
+(2, 'AU-LOT-02', '涂山苏苏的兔耳发饰（复刻版）', '三小姐同款 · 呆萌加倍', '苏苏那对毛耳朵的官方复刻发饰，戴上后连语气都会不自觉软三分。容容监修，每场拍卖只此一件，售出即绝版。',
+ '🐰', '/icons/au-lot-02.png', '#ffc2cf', 120, 20, 600, 45, '兔耳,苏苏,复刻', 20, 1, 120, NULL, NOW() + INTERVAL 45 MINUTE),
+
+(3, 'AU-LOT-03', '白月初的符笔', '毒舌道士的随身之物', '白月初画符用旧的笔，笔尖还残留着一点神火之气。据本人说「就是支普通破笔」，但一气道盟的人抢破了头。',
+ '🖌', '/icons/au-lot-03.png', '#7fc7ff', 150, 20, 700, 60, '符笔,月初,神火', 30, 1, 150, NULL, NOW() + INTERVAL 60 MINUTE),
+
+(4, 'AU-LOT-04', '王权剑断刃碎片', '王权富贵一剑的余威', '王权剑当年斩妖崩落的断刃，巴掌大小，握住时能听见隐约的剑鸣。红中姐验过货，说是真品，还替它讨了个好彩头。',
+ '⚔', '/icons/au-lot-04.png', '#ffb35c', 200, 20, 900, 60, '王权剑,断刃,剑鸣', 40, 1, 200, NULL, NOW() + INTERVAL 60 MINUTE),
+
+(5, 'AU-LOT-05', '虚空之泪 · 未镶坠版', '留不住的人，留得住一滴泪', '尚未镶坠的虚空之泪原石，蓝得像深夜的湖。镶坠要另付工钱，但懂行的人都知道，原石的念想比成品更重。',
+ '💧', '/icons/au-lot-05.png', '#e09bff', 300, 30, 0, 90, '虚空之泪,原石,念想', 50, 1, 300, NULL, NOW() + INTERVAL 90 MINUTE),
+
+(6, 'AU-LOT-06', '续缘术演示名额', '容容亲授 · 全场压轴', '涂山不外传的看家法术演示名额一个，由容容亲自讲解原理（不含实操）。每季只开一场，价高者得，雅雅还附赠一杯苦情树茶。',
+ '🧵', '/icons/au-lot-06.png', '#ff5c7a', 500, 50, 2000, 120, '续缘术,容容,名额', 60, 1, 500, NULL, NOW() + INTERVAL 120 MINUTE);
+
+-- ============================================================================
+-- 涂山秘境 · 副本对战（2026-12-11 新增，独立页面 /dungeon，导航入口在「拍卖行」之后）
+-- 5 个副本按累计修为门槛递进：0 / 60 / 180 / 360 / 600（对应 5 境）。
+-- 属性平衡参考：我方血量 140 + 修为/3（上限 400），攻击 26 + 修为/25（上限 71）。
+-- ============================================================================
+INSERT IGNORE INTO star_dungeon
+(id, code, name, subtitle, description, boss_name, boss_glyph, boss_icon, boss_color, boss_hp, boss_atk, min_cultivation, reward_emotion, reward_cultivation, daily_limit, sort_no, status) VALUES
+(1, 'DG-01', '狐影迷阵', '一只小狐妖，第一次下山', '涂山后山的迷阵里蹲着一只刚化形的小狐妖，见人就龇牙。苏苏说它只是饿了，红红说该练手了——那就先拿它练。',
+ '幻狐·苏苏', '🦊', '/avatars/tushan-susu.jpg', '#ffc2cf', 180, 10, 0, 60, 20, 3, 10, 1),
+
+(2, 'DG-02', '王权剑冢', '剑鸣三百年，无人敢近', '一气道盟埋剑的地方，断刃插了满地，剑意至今未散。化出一道剑灵守着旧主的执念，谁踏入，谁就要接它一剑。',
+ '剑灵·富贵', '⚔', '/avatars/wangquan-fugui.jpg', '#7fc7ff', 300, 16, 60, 110, 35, 3, 20, 1),
+
+(3, 'DG-03', '北山寒窟', '冰封千里，妖气不散', '北山旧战场的裂隙，寒气里冻着当年没散尽的妖气。它记不住自己是谁，只记得要挡住所有活人。',
+ '冰妖·月啼', '❄', '/avatars/dongfang-yuechu.jpg', '#a0d8ff', 460, 23, 180, 170, 50, 3, 30, 1),
+
+(4, 'DG-04', '虚空之境', '留不住的人，都在这滴泪里', '虚空之泪内部的空间，走进去能听见很多年前的声音。泪灵由所有没说完的话凝成，它不恨你，它只是不肯放人走。',
+ '泪灵·月初', '💧', '/avatars/baiyuechu.jpg', '#c7b7ff', 620, 30, 360, 240, 70, 3, 40, 1),
+
+(5, 'DG-05', '苦情树下', '心魔现世，照见自己', '苦情树最深的根须下，藏着自己最不敢看的那一面。红红当年在这里站了三天三夜。心魔不杀人，它只让你看见你救不下的人。',
+ '心魔·红红', '🧵', '/avatars/tushan-honghong.jpg', '#ff5c7a', 820, 38, 600, 320, 100, 3, 50, 1);
+
+-- ============================================================================
+-- 演示账号 admin / 123456（明文密码，permission=0 管理员权限）
+-- ============================================================================
+INSERT IGNORE INTO star_user (id, username, password, nickname, avatar, status, permission) VALUES
+(1, 'admin', '123456', '涂山红娘', '/avatars/tushan-honghong.jpg', 1, 0);

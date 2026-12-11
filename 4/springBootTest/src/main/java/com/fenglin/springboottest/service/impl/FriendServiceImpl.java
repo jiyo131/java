@@ -369,6 +369,7 @@ public class FriendServiceImpl implements FriendService {
             if (u != null) {
                 card.setUsername(u.getUsername());
                 card.setNickname(u.getNickname() == null || u.getNickname().isEmpty() ? u.getUsername() : u.getNickname());
+                card.setAvatar(u.getAvatar());
                 fillDisplay(card, u);
             } else {
                 card.setUsername("已注销用户");
@@ -395,6 +396,7 @@ public class FriendServiceImpl implements FriendService {
         card.setUserId(u.getId());
         card.setUsername(u.getUsername());
         card.setNickname(u.getNickname() == null || u.getNickname().isEmpty() ? u.getUsername() : u.getNickname());
+        card.setAvatar(u.getAvatar());
         fillDisplay(card, u);
         card.setSince(since);
         return card;

@@ -11,6 +11,12 @@ public class CultivationAction {
     /** 本次获得修为 */
     private Integer gained = 0;
 
+    /** 本次获得情绪值（打坐吐纳情力；服用丹药/功法为 0） */
+    private Integer emotionGained = 0;
+
+    /** 最新情绪值余额 */
+    private Integer totalEmotion = 0;
+
     /** 最新累计修为 */
     private Integer totalCultivation = 0;
 

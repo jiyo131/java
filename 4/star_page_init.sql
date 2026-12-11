@@ -1,10 +1,13 @@
 -- ============================================================================
 -- 涂山人物志 · 独立交付版建库脚本（自动生成，勿手改）
 -- 生成方式: springBootTest/build_page_init.py（拼接 schema.sql + data.sql）
--- 内容: CREATE DATABASE swallowed_star + 全部 7 张表 DDL + 全部种子数据
---       （4 分类 / 18 档案 / 10 委托）+ 演示账号 admin（明文密码，口令 123456，管理员权限）
+-- 内容: CREATE DATABASE swallowed_star + 全部 18 张表 DDL + 全部种子数据
+--       （4 分类 / 18 档案 / 10 委托 / 12 商品 / 6 拍品 / 5 副本 等）
+--       + 演示账号 admin（明文密码，口令 123456，管理员权限）
 -- 用法: mysql -uroot -p123456 --default-character-set=utf8mb4 < star_page_init.sql
 -- 全幂等: CREATE TABLE IF NOT EXISTS + INSERT IGNORE，重复执行不产生重复数据。
+--        （老库补列用的 ALTER 已剥离——建表 DDL 已含全部列，重新执行不会因
+--          Duplicate column 中断；老库升级请交给后端启动时的幂等迁移。）
 -- 注意: 后端 schema.sql / data.sql 修改后，需重新运行生成脚本同步本文件。
 -- ============================================================================
 
@@ -88,6 +91,7 @@ CREATE TABLE IF NOT EXISTS star_user (
   username    VARCHAR(32)  NOT NULL                COMMENT '账号',
   password    VARCHAR(128) NOT NULL                COMMENT '密码（明文存储）',
   nickname    VARCHAR(64)  DEFAULT NULL            COMMENT '昵称',
+  avatar      TEXT         DEFAULT NULL            COMMENT '头像：/avatars/xxx.jpg 预设图 或 data:image/...;base64 上传图',
   status      TINYINT      NOT NULL DEFAULT 1      COMMENT '状态：1 正常 / 0 停用（停用后无法登录）',
   permission  TINYINT      NOT NULL DEFAULT 1      COMMENT '权限：1 默认权限 / 0 管理员权限（0 才能看到并登录后台管理系统）',
   created_at  DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
@@ -200,13 +204,7 @@ CREATE TABLE IF NOT EXISTS star_user_cultivation (
   PRIMARY KEY (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='红线仙修为（境界驱动）';
 
--- 11) 图标图片化迁移（2026-11-20 新增，幂等） --------------------------------
--- 为任务 / 商品表补 icon 图片列。已有该列时会报 Duplicate column 错误，
--- 由 spring.sql.init.continue-on-error=true 忽略，因此可重复启动。
-ALTER TABLE star_redline_task
-  ADD COLUMN icon VARCHAR(255) DEFAULT NULL COMMENT '任务图标图片路径，icon 为空时回退 glyph' AFTER glyph;
-ALTER TABLE star_shop_item
-  ADD COLUMN icon VARCHAR(255) DEFAULT NULL COMMENT '商品图标图片路径，icon 为空时回退 glyph' AFTER glyph;
+-- 10.1) 用户头像列迁移（2026-12-11 新增，幂等） -------------------------------
 
 -- 12) 涂山小游戏战绩（2026-11-20 新增） --------------------------------------
 -- 目前仅打地鼠（game_key='whack'）：每局结束结算一次情绪值，
@@ -316,6 +314,55 @@ CREATE TABLE IF NOT EXISTS star_auction_deal (
   KEY idx_deal_winner (winner_user_id),
   KEY idx_deal_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='拍卖行成交/流拍留档';
+
+-- 18) 副本模板（2026-12-11 新增，独立页面 /dungeon） -------------------------
+-- 副本 = 一场对战模板：boss 属性 + 境界门槛 + 每日次数 + 通关奖励。
+-- min_cultivation 为该副本的累计修为门槛（境界由 RealmLadder 换算成境界名展示）。
+CREATE TABLE IF NOT EXISTS star_dungeon (
+  id                 BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+  code               VARCHAR(48)  NOT NULL                COMMENT '副本编码（唯一，便于脚本引用）',
+  name               VARCHAR(64)  NOT NULL                COMMENT '副本名称',
+  subtitle           VARCHAR(128) DEFAULT NULL            COMMENT '副标题 / 一句话说明',
+  description        VARCHAR(500) DEFAULT NULL            COMMENT '副本详情',
+  boss_name          VARCHAR(64)  NOT NULL                COMMENT '首领名称',
+  boss_glyph         VARCHAR(16)  DEFAULT NULL            COMMENT '首领图标（emoji），boss_icon 为空时回退',
+  boss_icon          VARCHAR(255) DEFAULT NULL            COMMENT '首领立绘路径（public/avatars 下的图片）',
+  boss_color         VARCHAR(16)  DEFAULT NULL            COMMENT '副本主色（#RRGGBB），驱动卡片与血条光效',
+  boss_hp            INT          NOT NULL DEFAULT 200    COMMENT '首领血量',
+  boss_atk           INT          NOT NULL DEFAULT 12     COMMENT '首领基础攻击（每回合 +8% 狂怒，最高 2.5 倍）',
+  min_cultivation    INT          NOT NULL DEFAULT 0      COMMENT '进入门槛（累计修为）',
+  reward_emotion     INT          NOT NULL DEFAULT 0      COMMENT '通关奖励情绪值',
+  reward_cultivation INT          NOT NULL DEFAULT 0      COMMENT '通关奖励修为',
+  daily_limit        INT          NOT NULL DEFAULT 3      COMMENT '每日挑战次数',
+  sort_no            INT          NOT NULL DEFAULT 0      COMMENT '排序（小值优先）',
+  status             TINYINT      NOT NULL DEFAULT 1      COMMENT '状态：1 开放 / 0 关闭',
+  created_at         DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_dungeon_code (code),
+  KEY idx_dungeon_status (status, sort_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='涂山秘境副本模板';
+
+-- 19) 副本对战记录（每场一行，服务端权威推进） --------------------------------
+-- status：1 战斗中 / 2 通关 / 3 阵亡 / 4 撤退。
+-- 战斗过程不由前端上报伤害，全部由后端按回合结算，前端只发「这一回合用什么招式」。
+CREATE TABLE IF NOT EXISTS star_dungeon_run (
+  id            BIGINT   NOT NULL AUTO_INCREMENT COMMENT '主键',
+  user_id       BIGINT   NOT NULL                COMMENT '挑战者 id',
+  dungeon_id    BIGINT   NOT NULL                COMMENT '副本 id',
+  player_hp     INT      NOT NULL DEFAULT 0      COMMENT '我方剩余血量',
+  player_max_hp INT      NOT NULL DEFAULT 0      COMMENT '我方血量上限（按修为换算）',
+  boss_hp       INT      NOT NULL DEFAULT 0      COMMENT '首领剩余血量',
+  boss_max_hp   INT      NOT NULL DEFAULT 0      COMMENT '首领血量上限',
+  round_no      INT      NOT NULL DEFAULT 0      COMMENT '已进行回合数',
+  status        TINYINT  NOT NULL DEFAULT 1      COMMENT '1 战斗中 / 2 通关 / 3 阵亡 / 4 撤退',
+  damage_dealt  INT      NOT NULL DEFAULT 0      COMMENT '累计造成伤害',
+  damage_taken  INT      NOT NULL DEFAULT 0      COMMENT '累计受到伤害',
+  created_at    DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '开始时间',
+  finished_at   DATETIME DEFAULT NULL            COMMENT '结束时间',
+  PRIMARY KEY (id),
+  KEY idx_run_user (user_id, status),
+  KEY idx_run_dungeon (dungeon_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='副本对战记录';
 
 -- ============================================================================
 -- 涂山人物志 · 首页种子数据
@@ -552,7 +599,29 @@ INSERT IGNORE INTO star_auction_lot
  '🧵', '/icons/au-lot-06.png', '#ff5c7a', 500, 50, 2000, 120, '续缘术,容容,名额', 60, 1, 500, NULL, NOW() + INTERVAL 120 MINUTE);
 
 -- ============================================================================
+-- 涂山秘境 · 副本对战（2026-12-11 新增，独立页面 /dungeon，导航入口在「拍卖行」之后）
+-- 5 个副本按累计修为门槛递进：0 / 60 / 180 / 360 / 600（对应 5 境）。
+-- 属性平衡参考：我方血量 140 + 修为/3（上限 400），攻击 26 + 修为/25（上限 71）。
+-- ============================================================================
+INSERT IGNORE INTO star_dungeon
+(id, code, name, subtitle, description, boss_name, boss_glyph, boss_icon, boss_color, boss_hp, boss_atk, min_cultivation, reward_emotion, reward_cultivation, daily_limit, sort_no, status) VALUES
+(1, 'DG-01', '狐影迷阵', '一只小狐妖，第一次下山', '涂山后山的迷阵里蹲着一只刚化形的小狐妖，见人就龇牙。苏苏说它只是饿了，红红说该练手了——那就先拿它练。',
+ '幻狐·苏苏', '🦊', '/avatars/tushan-susu.jpg', '#ffc2cf', 180, 10, 0, 60, 20, 3, 10, 1),
+
+(2, 'DG-02', '王权剑冢', '剑鸣三百年，无人敢近', '一气道盟埋剑的地方，断刃插了满地，剑意至今未散。化出一道剑灵守着旧主的执念，谁踏入，谁就要接它一剑。',
+ '剑灵·富贵', '⚔', '/avatars/wangquan-fugui.jpg', '#7fc7ff', 300, 16, 60, 110, 35, 3, 20, 1),
+
+(3, 'DG-03', '北山寒窟', '冰封千里，妖气不散', '北山旧战场的裂隙，寒气里冻着当年没散尽的妖气。它记不住自己是谁，只记得要挡住所有活人。',
+ '冰妖·月啼', '❄', '/avatars/dongfang-yuechu.jpg', '#a0d8ff', 460, 23, 180, 170, 50, 3, 30, 1),
+
+(4, 'DG-04', '虚空之境', '留不住的人，都在这滴泪里', '虚空之泪内部的空间，走进去能听见很多年前的声音。泪灵由所有没说完的话凝成，它不恨你，它只是不肯放人走。',
+ '泪灵·月初', '💧', '/avatars/baiyuechu.jpg', '#c7b7ff', 620, 30, 360, 240, 70, 3, 40, 1),
+
+(5, 'DG-05', '苦情树下', '心魔现世，照见自己', '苦情树最深的根须下，藏着自己最不敢看的那一面。红红当年在这里站了三天三夜。心魔不杀人，它只让你看见你救不下的人。',
+ '心魔·红红', '🧵', '/avatars/tushan-honghong.jpg', '#ff5c7a', 820, 38, 600, 320, 100, 3, 50, 1);
+
+-- ============================================================================
 -- 演示账号 admin / 123456（明文密码，permission=0 管理员权限）
 -- ============================================================================
-INSERT IGNORE INTO star_user (id, username, password, nickname, status, permission) VALUES
-(1, 'admin', '123456', '涂山红娘', 1, 0);
+INSERT IGNORE INTO star_user (id, username, password, nickname, avatar, status, permission) VALUES
+(1, 'admin', '123456', '涂山红娘', '/avatars/tushan-honghong.jpg', 1, 0);

@@ -12,4 +12,7 @@ public interface ProfileService {
 
     /** 选择修炼阵营（1 修士 / 2 妖族），返回最新主页数据 */
     ProfileVo setCamp(Long userId, Integer camp);
+
+    /** 设置头像（预设路径或 base64 data URL），返回最新主页数据 */
+    ProfileVo setAvatar(Long userId, String avatar);
 }

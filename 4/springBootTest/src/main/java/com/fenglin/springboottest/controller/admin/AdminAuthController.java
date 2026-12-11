@@ -53,7 +53,7 @@ public class AdminAuthController {
             return Result.fail("该账号不具备后台管理权限");
         }
         String token = tokenStore.createToken(user.getId());
-        return Result.ok(new LoginResponse(token, user.getUsername(), user.getNickname(), user.getPermission()));
+        return Result.ok(new LoginResponse(token, user.getUsername(), user.getNickname(), user.getAvatar(), user.getPermission()));
     }
 
     /** 校验当前管理员登录态 */
@@ -67,7 +67,7 @@ public class AdminAuthController {
         if (token.startsWith("Bearer ")) {
             token = token.substring(7).trim();
         }
-        return Result.ok(new LoginResponse(token, admin.getUsername(), admin.getNickname(), admin.getPermission()));
+        return Result.ok(new LoginResponse(token, admin.getUsername(), admin.getNickname(), admin.getAvatar(), admin.getPermission()));
     }
 
     /** 退出后台 */

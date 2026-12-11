@@ -23,6 +23,7 @@
         <span v-else-if="n.key === 'shop'" class="nav-glyph" aria-hidden="true">🎁</span>
         <span v-else-if="n.key === 'game'" class="nav-glyph" aria-hidden="true">🐹</span>
         <span v-else-if="n.key === 'auction'" class="nav-glyph" aria-hidden="true">🔨</span>
+        <span v-else-if="n.key === 'dungeon'" class="nav-glyph" aria-hidden="true">⚔</span>
         {{ n.label }}
         <em v-if="n.count !== undefined && n.count !== null" class="nav-count">{{ n.count }}</em>
       </button>
@@ -32,7 +33,10 @@
     <span class="clock">{{ clock }}</span>
 
     <div class="nav-user">
-      <span class="avatar">{{ avatarChar }}</span>
+      <span class="avatar">
+        <img v-if="avatarUrl && !avatarFailed" :src="avatarUrl" alt="" @error="avatarFailed = true" />
+        <template v-else>{{ avatarChar }}</template>
+      </span>
       <span class="name">{{ nickname }}</span>
       <!-- 后台管理系统入口：仅管理员权限（permission=0）可见 -->
       <button v-if="isAdmin" class="btn-admin" @click="emit('admin')">
@@ -52,12 +56,15 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { currentAvatar } from '../composables/useAuth.js'
 
 const props = defineProps({
   navs: { type: Array, default: () => [] },
   activeKey: { type: String, default: '' },
   nickname: { type: String, default: '红线仙缘' },
+  /** 头像路径（/avatars/xxx.jpg 或 base64），不传则读取全局登录头像 */
+  avatar: { type: String, default: '' },
   /** 是否管理员权限（permission=0）：决定「后台管理」按钮是否显示 */
   isAdmin: { type: Boolean, default: false }
 })
@@ -65,6 +72,10 @@ const props = defineProps({
 const emit = defineEmits(['select', 'home', 'admin', 'logout'])
 
 const avatarChar = computed(() => (props.nickname || '狐')[0])
+// 头像优先用显式 prop（后台页可传），否则用全局登录用户头像；任一变化都即时刷新
+const avatarUrl = computed(() => props.avatar || currentAvatar.value || '')
+const avatarFailed = ref(false)
+watch(avatarUrl, () => { avatarFailed.value = false })
 const clock = ref('')
 let timer = null
 

@@ -219,6 +219,7 @@ public class TaskServiceImpl extends ServiceImpl<RedLineTaskMapper, RedLineTask>
             row.setUserId(e.getKey());
             row.setNickname(user.getNickname() == null || user.getNickname().isEmpty()
                     ? user.getUsername() : user.getNickname());
+            row.setAvatar(user.getAvatar());
             row.setCompletedCount(e.getValue());
             row.setEmotion(emo == null ? 0 : nvl(emo.getEmotion()));
             row.setLevelTitle(LEVEL_TITLES[levelIndexOf(row.getEmotion())]);

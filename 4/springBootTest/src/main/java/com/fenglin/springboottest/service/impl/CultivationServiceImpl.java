@@ -9,9 +9,11 @@ import com.fenglin.springboottest.controller.dto.CultivationOverview;
 import com.fenglin.springboottest.entity.ShopItem;
 import com.fenglin.springboottest.entity.ShopRecord;
 import com.fenglin.springboottest.entity.UserCultivation;
+import com.fenglin.springboottest.entity.UserEmotion;
 import com.fenglin.springboottest.mapper.ShopItemMapper;
 import com.fenglin.springboottest.mapper.ShopRecordMapper;
 import com.fenglin.springboottest.mapper.UserCultivationMapper;
+import com.fenglin.springboottest.mapper.UserEmotionMapper;
 import com.fenglin.springboottest.service.CultivationService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -42,15 +44,22 @@ public class CultivationServiceImpl extends ServiceImpl<UserCultivationMapper, U
 
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
-    /** 打坐修为：随机 5-12 */
-    private static final int MEDITATE_MIN = 5;
-    private static final int MEDITATE_SPAN = 8;
+    /** 打坐修为：随机 40-80（2026-12-11 由 5-12 上调，原收益太低、一天一次几乎无感） */
+    private static final int MEDITATE_MIN = 40;
+    private static final int MEDITATE_SPAN = 40;
+
+    /** 打坐情绪值：随机 60-100（与修为一同发放，吐纳间心绪化作情力，约等于一局打地鼠的上限） */
+    private static final int MEDITATE_EMOTION_MIN = 60;
+    private static final int MEDITATE_EMOTION_SPAN = 40;
 
     @Autowired
     private ShopRecordMapper shopRecordMapper;
 
     @Autowired
     private ShopItemMapper shopItemMapper;
+
+    @Autowired
+    private UserEmotionMapper emotionMapper;
 
     @Override
     public CultivationOverview overview(Long userId) {
@@ -77,6 +86,7 @@ public class CultivationServiceImpl extends ServiceImpl<UserCultivationMapper, U
 
         int beforeIdx = RealmLadder.indexOf(nvl(cult.getTotalCultivation()));
         int gained = MEDITATE_MIN + ThreadLocalRandom.current().nextInt(MEDITATE_SPAN + 1);
+        int emotionGained = MEDITATE_EMOTION_MIN + ThreadLocalRandom.current().nextInt(MEDITATE_EMOTION_SPAN + 1);
         int total = nvl(cult.getTotalCultivation()) + gained;
 
         cult.setTotalCultivation(total);
@@ -88,11 +98,16 @@ public class CultivationServiceImpl extends ServiceImpl<UserCultivationMapper, U
             updateById(cult);
         }
 
+        // 打坐同时吐纳情力：情绪值入账（与委托 / 打地鼠共用同一张钱包表）
+        UserEmotion wallet = addEmotion(userId, emotionGained);
+
         CultivationAction action = new CultivationAction();
         action.setGained(gained);
         action.setTotalCultivation(total);
+        action.setEmotionGained(emotionGained);
+        action.setTotalEmotion(nvl(wallet.getEmotion()));
         applyLevelUp(action, beforeIdx, total);
-        action.setMessage("打坐吐纳一个时辰，修为 +" + gained);
+        action.setMessage("打坐吐纳一个时辰，修为 +" + gained + "，情绪值 +" + emotionGained);
         return action;
     }
 
@@ -136,6 +151,7 @@ public class CultivationServiceImpl extends ServiceImpl<UserCultivationMapper, U
         CultivationAction action = new CultivationAction();
         action.setGained(exp);
         action.setTotalCultivation(total);
+        action.setTotalEmotion(currentEmotion(userId));
         applyLevelUp(action, beforeIdx, total);
         action.setMessage(("danyao".equals(item.getCategory()) ? "已服用「" : "已参悟「")
                 + item.getName() + "」，修为 +" + exp);
@@ -143,6 +159,32 @@ public class CultivationServiceImpl extends ServiceImpl<UserCultivationMapper, U
     }
 
     /* ================= 内部辅助 ================= */
+
+    /** 情绪值入账（钱包表不存在则先建），返回最新钱包 */
+    private UserEmotion addEmotion(Long userId, int amount) {
+        UserEmotion wallet = userId == null ? null : emotionMapper.selectById(userId);
+        if (wallet == null) {
+            wallet = new UserEmotion();
+            wallet.setUserId(userId);
+            wallet.setEmotion(amount);
+            wallet.setTotalGain(amount);
+            wallet.setCompletedCount(0);
+            wallet.setUpdatedAt(LocalDateTime.now());
+            emotionMapper.insert(wallet);
+            return wallet;
+        }
+        wallet.setEmotion(nvl(wallet.getEmotion()) + amount);
+        wallet.setTotalGain(nvl(wallet.getTotalGain()) + amount);
+        wallet.setUpdatedAt(LocalDateTime.now());
+        emotionMapper.updateById(wallet);
+        return wallet;
+    }
+
+    /** 当前情绪值余额（无钱包记 0） */
+    private int currentEmotion(Long userId) {
+        UserEmotion wallet = userId == null ? null : emotionMapper.selectById(userId);
+        return wallet == null ? 0 : nvl(wallet.getEmotion());
+    }
 
     /** 可服用背包：未使用的丹药/功法兑换记录（最近兑入的排前） */
     private List<CultivationOverview.UsableItem> usableItems(Long userId) {

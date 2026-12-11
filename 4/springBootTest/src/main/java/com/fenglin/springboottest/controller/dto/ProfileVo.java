@@ -16,6 +16,9 @@ public class ProfileVo {
     /** 昵称 */
     private String nickname;
 
+    /** 头像路径（/avatars/xxx.jpg 或 data:image/...;base64），无则 null，前端回退昵称首字 */
+    private String avatar;
+
     /** 修炼阵营：1 修士 / 2 妖族 */
     private Integer camp = 1;
 

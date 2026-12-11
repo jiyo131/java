@@ -32,7 +32,10 @@
           :style="{ '--i': r.rank }"
         >
           <span class="lb-rank" aria-hidden="true">{{ medal(r.rank) }}</span>
-          <span class="lb-avatar" aria-hidden="true">{{ avatarChar(r.nickname) }}</span>
+          <span class="lb-avatar" aria-hidden="true">
+            {{ avatarChar(r.nickname) }}
+            <img v-if="r.avatar" class="avatar-img" :src="r.avatar" alt="" @error="$event.target.style.display = 'none'" />
+          </span>
           <span class="lb-name" :title="r.nickname">
             {{ r.nickname }}
             <i v-if="r.me" class="lb-me-tag">我</i>

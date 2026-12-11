@@ -244,6 +244,7 @@ const navs = computed(() => {
   const shopNav = { key: 'shop', label: '兑换商店' }
   const gameNav = { key: 'game', label: '打地鼠' }
   const auctionNav = { key: 'auction', label: '拍卖行' }
+  const dungeonNav = { key: 'dungeon', label: '副本秘境' }
   categories.value.forEach((c, i) => {
     list.push({ key: String(c.id), label: c.name, count: c.count })
     if (i === 0) {
@@ -259,6 +260,7 @@ const navs = computed(() => {
   list.push(shopNav)
   list.push(gameNav)
   list.push(auctionNav)
+  list.push(dungeonNav)
   return list
 })
 
@@ -427,6 +429,10 @@ async function loadHistory(lotId) {
 
 function onNav(n) {
   if (!n || n.key === 'auction') return
+  if (n.key === 'dungeon') {
+    router.push('/dungeon')
+    return
+  }
   if (n.key === 'me') {
     router.push('/me')
     return

@@ -529,3 +529,106 @@ navs computed 末尾统一 push `{ key:'shop', label:'兑换商店' }`，TopNav 
 - 坑：agent-browser 守护进程在两次 CLI 调用之间会重启丢会话（登录态/refs 全丢），
   必须把 open→type→click→screenshot 链在**同一条 bash 命令**里执行完；
   screenshot 参数是位置参数 `screenshot <path> --full`，不是 --path。
+
+## 26. 用户头像更换（2026-12-11 开发并全链路验证）
+「我的主页」名帖卡头像改为可点击更换：支持**预设图库**（public/avatars/ 下 30 张涂山人物图）
+与**本地上传**（前端 canvas 居中裁方 + 压缩成 256×256 JPEG 转 data URL）；改完即时同步到
+顶栏「后台管理」前头像、后台管理页顶栏、好友系统（搜索/收到/发出/挚友）、圆满榜。
+
+- 数据库：`star_user` 新增 `avatar TEXT`（`/avatars/xxx.jpg` 或 `data:image/...;base64`）。
+  schema.sql 的 CREATE TABLE 已加列 + §10.1 幂等 ALTER；老库迁移走 `DataInitializer` 幂等
+  `ALTER TABLE ... ADD COLUMN avatar`。admin 创建时默认 `/avatars/tushan-honghong.jpg`；
+  `build_page_init.py` 的 footer INSERT 已带 avatar 列，`star_page_init.sql`（根 + springBootTest 副本）已重生成。
+- 后端：
+  - `User` 加 `avatar`；`LoginResponse` 加 `avatar`（4 处构造调用同步加参）；
+    `ProfileVo`/`FriendOverview.FriendCard`/`FriendOverview.RequestCard`/`TaskLeaderboard.RankRow` 均加 `avatar`；
+    `ProfileServiceImpl.profile()/FriendServiceImpl.toCard+buildRequestCards/TaskServiceImpl.leaderboard` 填充。
+  - `POST /api/profile/avatar` body `{avatar}`（ProfileController → ProfileService.setAvatar）；
+    `normalizeAvatar` 校验：仅允许 `/avatars/<名>.(jpg|jpeg|png|gif|webp)`（防穿越、≤255）或
+    `data:image/(png|jpeg|jpg|gif|webp);base64,...`（≤160000 字符），其余 400。
+    **踩坑**：清空头像（null）必须用 `Wrappers.lambdaUpdate().set(User::getAvatar, null)`，
+    `updateById` 默认跳过 null 字段会导致清不掉（同拍卖行 leader 清空的老坑）。
+- 前端：
+  - `useAuth.js`：session 存 `avatar`，新增模块级响应式 `currentAvatar` + `saveSessionAvatar()`；
+    login/fetchMe 同步。`admin.js`：同理加 `adminAvatar` + `adminSetSession(...,avatar)` / `adminSaveAvatar()`，
+    adminLogin/adminMe 同步。
+  - `TopNav.vue`：头像改 `<img>`（`avatar` prop 优先，否则读 `currentAvatar`），加载失败回退昵称首字。
+    6 个前台页无需改（默认读全局）。
+  - `MyHome.vue`：名帖卡头像变 `<button.my-avatar>` + `.my-avatar-edit` 角标；新增「更换头像」浮层
+    （30 张预设网格 + 上传本地图片 + 恢复默认）；`onPickFile`/`compressToDataUrl` 压缩；`loadProfile` 以服务端头像回写全局。
+  - `TaskLeaderboard.vue` / 好友行（MyHome 内 4 处）/ `AdminLayout.vue` 顶栏：头像 `<img class="avatar-img">` 叠加，
+    `@error` 隐藏回退文字。样式集中加在 style.css 末尾 `.avatar-img`/`.avatar-*` 块。
+- 已验证：curl 7 项（初始/预设切换/auth-me/非法 400/base64 上传/清空为 null 生效）；无头 Chrome CDP 实测
+  admin 登录 → /me → 点头像开面板（30 格）→ 选涂山雅雅 → 名帖卡与顶栏头像同时变 tushan-yaya、面板关闭（PASS，
+  截图 `springBootTest/log/avatar_ui.png`）；adminLogin 返回 avatar。lint 0 error、vite build、mvn package 通过，
+  后端已重启（8081）。演示数据复位：admin 头像 `/avatars/tushan-honghong.jpg`。
+
+## 27. 打坐收益上调（2026-12-11 开发并全链路验证）
+反馈「每次修炼打坐给的情绪太少」，遂上调每日打坐收益，并让打坐同时发放情绪值（原先只给修为，且只有 5-12）。
+
+- 新收益（`CultivationServiceImpl` 常量）：修为 `40-80`（原 5-12，约 6 倍）；
+  情绪值 `60-100`（新增，与委托/打地鼠共用 `star_user_emotion` 钱包，emotion + total_gain 同步累加，不动 completed_count）。
+- `CultivationAction` 新增 `emotionGained` / `totalEmotion`；打坐文案变为「打坐吐纳一个时辰，修为 +X，情绪值 +Y」；
+  `use()`（服丹/参悟）也回填 `totalEmotion`（emotionGained 保持 0）。每日一次的限制不变（meditate_date 判定）。
+- 前端：`MyHome.vue` 打坐卡下新增 `.cult-reward-hint`「每日一次 · 打坐可得 修为 +40~80、情绪值 +60~100」
+  （样式加在 style.css 修炼段）；`api/cultivation.js`、`CultivationService` 注释同步。
+- 已验证：curl 打坐 `gained=41 / emotionGained=65`，钱包 5560→5625 落库，再打坐 400「今日已打坐过」；
+  无头 Chrome 实测 /me 点击打坐 → toast「修为 +55，情绪值 +96」、累计修为 987→1042、当前情绪值 5625→5721（截图
+  `springBootTest/log/meditate_ui.png`）。lint 0 error、vite build、mvn package 通过，后端已重启（8081）。
+  演示数据已复位（修为 946 / 情绪值 5560），并把 meditate_date 置空以便直接体验。
+
+## 28. 「涂山秘境 · 副本对战」（2026-12-11 开发并全链路验证）
+独立页面 `src/views/DungeonPage.vue`，路由 `/dungeon`（登录守卫内，标题「副本秘境 · 涂山秘境」），
+导航入口排在「拍卖行」之后（6 个一级页面 navs 统一 push `{ key:'dungeon', label:'副本秘境' }`，
+TopNav 图标 ⚔）。
+
+- **玩法**：回合制 1v1。选副本 → 全屏对战浮层（双血条 + 战斗日志 + 三招）→ 通关得情绪值与修为。
+  三招：攻击（1.0 倍，12% 会心 1.5 倍）/ 御守（回 15% 上限气血，被反击仅 0.45 倍）/ 全力一击（1.8 倍，被反击 1.5 倍，气血 ≤30% 不可用）。
+  **首领每回合狂怒 +8%（上限 2.5 倍）**，防止「无限御守」把首领磨死。
+- **战力换算**：血量 `140 + 修为/3`（上限 +260）= 上限 400；攻击 `26 + 修为/25`（上限 +45）= 上限 71。
+  修为既是副本门槛（0/60/180/360/600 对应 5 境）也是战力，所以「打坐 / 委托 / 副本奖励」都能变强。
+- **数据**：
+  - `star_dungeon`（18）：副本模板 = boss 属性 + 门槛 + 每日次数 + 通关奖励，5 个种子（狐影迷阵 / 王权剑冢 /
+    北山寒窟 / 虚空之境 / 苦情树下），boss 立绘复用 `public/avatars/*.jpg`；
+  - `star_dungeon_run`（19）：一场一行，status 1 战斗中 / 2 通关 / 3 阵亡 / 4 撤退，另存累计造成/受到伤害。
+    战斗过程**不由前端上报**，`POST /api/dungeon/run/{id}/act` 只传招式名，伤害与胜负全部服务端算（同打地鼠思路）。
+- **后端**：`DungeonController /api/dungeon`（全登录态 401 同 Task/Auction 约定）：GET 面板（战力 + 副本列表 +
+  最近 8 条战绩 + 今日剩余次数）；`POST /{dungeonId}/start`（校验门槛 + 每日次数，旧的未打完直接按撤退收掉）；
+  `POST /run/{runId}/act`（body `{action}`）；`POST /run/{runId}/flee`。
+  通关奖励：情绪值进 `star_user_emotion`（emotion + total_gain）、修为进 `star_user_cultivation`。
+- **前端**：`api/dungeon.js` 4 个封装；DungeonPage = 面包屑 → 秘境招牌（境界/气血/攻击 + 情绪钱袋）→ 5 张副本卡
+  （boss 头像 + 血量攻击 + 奖励 + 剩余次数 + 未解锁提示）→ 秘境战绩；对战浮层含血条动画、逐行战斗日志、
+  伤害飘字（dealt/taken，1.15s 收起）、结算面板（通关/阵亡/撤退 + 再来一场）。样式集中在 style.css `.dg-*` 段。
+- **已验证**：接口 7 项（面板 5 副本 / 门槛 400 提示 / 非法招式 400 / 御守回血 / 每日 3 次上限 / 撤退 / 无 token 401）；
+  无头 Chrome 实测：/dungeon 列表 5 张卡 → 踏入「狐影迷阵」→ 连点攻击 → 第 3 回合通关、结算「情绪值 +60 修为 +20」，
+  钱包与修为落库正确（截图 `springBootTest/log/dungeon_page.png`、`dungeon_battle.png`、`dungeon_settle.png`）。
+  lint 0 error、vite build、mvn package 通过，后端已重启（8081）。测试痕迹已清（star_dungeon_run 归零、
+  临时用户 dgtest 删除、admin 奖励回调）。**未做后台管理页**（用户只要前台玩法），需要时可照拍卖行补 AdminDungeon。
+
+### 28.1 后台「副本管理」（2026-12-11 补充，第七个后台页签）
+- 后端：`AdminDungeonController /api/admin/dungeon`（全部先过 `AdminGuard`）：
+  `GET /list`（关键词/状态筛选 + 分页，行带 minRealmTitle、runCount/winCount/todayRuns）、
+  `POST`（新增）、`PUT /{id}`（修改，编码禁改）、`PUT /{id}/status`（开放/关闭）、
+  `DELETE /{id}`（有关战记录时拒绝，提示改为关闭）、`GET /records`（结果/副本筛选 + 分页，带玩家昵称与奖励）。
+  校验：编码 `[A-Za-z0-9_-]+` 唯一、名称/首领名必填、bossHp 1-999999、bossAtk 1-9999、门槛与奖励 0-99999、每日次数 1-20。
+  `AdminOverviewController` 概览新增 `dungeonTotal / dungeonOnline`。
+- 前端：`views/admin/AdminDungeon.vue`（照 AdminAuction 写法：页内页签「副本管理 / 对战记录」+ 表格 + 新增/编辑弹窗，
+  弹窗内附战力换算提示）；`api/admin.js` 加 6 个封装；`AdminLayout` 页签「副本管理」+ 两张统计卡「🗺️ 副本总数 / 🎯 开放副本」；
+  router 加 `admin-dungeon`。
+- 已验证：接口 11 项（列表 5 条 / 新增 / 编码重复拒绝 / 血量 0 拒绝 / 修改 / 关闭后按状态筛出 / 删除 / 记录空 / 概览 5·5 /
+  无 token 401）；无头 Chrome 实测后台页签出现「副本管理」、表格 5 行、编辑弹窗 16 个字段正确回填、对战记录页签空态正常
+  （截图 `log/admin_dungeon_list.png` / `admin_dungeon_modal.png` / `admin_dungeon_records.png`）。
+  注：`AdminGuard` 走的是共用 tokenStore + permission=0 判定，因此 admin 账号的前台 token 也能进后台接口——与拍卖/商店等既有接口行为一致，未改动。
+
+### 28.2 独立建库脚本幂等修复 + 全站回归（2026-12-11 收尾）
+- **修掉的真实缺陷**：`star_page_init.sql`（由 `build_page_init.py` 拼接 schema.sql + data.sql）里保留了
+  3 条「老库补列」用的 `ALTER TABLE ... ADD COLUMN`（avatar / task.icon / shop.icon）。用 mysql 客户端一次性执行时，
+  在**已有库**上重跑会因 `ERROR 1060 Duplicate column` 中断，后面的种子与 admin 账号都不会写入（后端启动因为有
+  `spring.sql.init.continue-on-error=true` 才没暴露）。
+  修法：`build_page_init.py` 新增 `strip_old_db_migrations()`，从生成物中剥离这些 ALTER（建表 DDL 已含全部列），
+  并在文件头补了说明；剥离正则按「行尾分号」匹配，避免把 `data:image/...;base64` 里的分号当成语句结束（踩过一次）。
+  另外把头部「7 张表」更正为实际的 **18 张表**、种子清单补全。
+- 已验证：① 全新库（scratch 库，脚本内库名替换后执行）→ 18 张表 + 5 副本/18 档案/10 委托/12 商品/6 拍品/4 分类/admin 全部就位；
+  ② 已有生产库重跑 → 退出码 0，无报错、无重复数据；③ 测完 drop scratch 库。
+- **全站回归**：无头 Chrome 依次访问 `/home /tasks /me /shop /game /auction /dungeon`，
+  7 个页面均 8 个导航项、都含「⚔ 副本秘境」、无 JS 异常（Runtime.exceptionThrown / Log.error 均为 0）。

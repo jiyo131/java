@@ -1,5 +1,7 @@
 <template>
-  <div class="admin-login">
+  <!-- 过场动画：登录成功后播放，播完再进入后台管理界面（与前台登录同款「红线牵引」开屏动画） -->
+  <SplashIntro v-if="showSplash" subtitle="管 理 认 证 · 正 在 开 启 后 台" @done="onSplashDone" />
+  <div v-else class="admin-login">
     <div class="al-card">
       <div class="al-head">
         <span class="al-mark">
@@ -51,6 +53,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { adminLogin, adminGetToken } from '../api/admin.js'
+import SplashIntro from '../components/SplashIntro.vue'
 
 const router = useRouter()
 
@@ -58,6 +61,13 @@ const username = ref('')
 const password = ref('')
 const loading = ref(false)
 const error = ref('')
+
+/* ---- 过场动画控制：登录成功后播放「红线牵引」动画，播完再进入后台 ---- */
+const showSplash = ref(false)
+function onSplashDone() {
+  showSplash.value = false
+  router.replace('/admin')
+}
 
 async function submit() {
   error.value = ''
@@ -72,7 +82,8 @@ async function submit() {
   loading.value = true
   try {
     await adminLogin(username.value, password.value)
-    router.replace('/admin')
+    // 登录成功 → 播放「红线牵引」过场动画，播完后由 onSplashDone 进入后台
+    showSplash.value = true
   } catch (e) {
     error.value = (e && e.message) || '登录失败，请稍后重试'
   } finally {

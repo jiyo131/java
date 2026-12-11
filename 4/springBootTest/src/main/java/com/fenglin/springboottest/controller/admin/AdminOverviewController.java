@@ -4,12 +4,14 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fenglin.springboottest.common.Result;
 import com.fenglin.springboottest.entity.AuctionLot;
 import com.fenglin.springboottest.entity.Category;
+import com.fenglin.springboottest.entity.Dungeon;
 import com.fenglin.springboottest.entity.Entry;
 import com.fenglin.springboottest.entity.RedLineTask;
 import com.fenglin.springboottest.entity.SearchLog;
 import com.fenglin.springboottest.entity.ShopItem;
 import com.fenglin.springboottest.entity.User;
 import com.fenglin.springboottest.mapper.AuctionLotMapper;
+import com.fenglin.springboottest.mapper.DungeonMapper;
 import com.fenglin.springboottest.mapper.RedLineTaskMapper;
 import com.fenglin.springboottest.mapper.ShopItemMapper;
 import com.fenglin.springboottest.service.AdminGuard;
@@ -59,6 +61,9 @@ public class AdminOverviewController {
     @Autowired
     private AuctionLotMapper auctionLotMapper;
 
+    @Autowired
+    private DungeonMapper dungeonMapper;
+
     @GetMapping
     public Result<Map<String, Object>> overview(@RequestHeader(value = "Authorization", required = false) String auth) {
         if (adminGuard.adminOf(auth) == null) {
@@ -88,6 +93,11 @@ public class AdminOverviewController {
         data.put("auctionTotal", auctionLotMapper.selectCount(null));
         data.put("auctionOnline", auctionLotMapper.selectCount(
                 Wrappers.lambdaQuery(AuctionLot.class).eq(AuctionLot::getStatus, 1)));
+
+        // 副本统计：副本总数 + 开放数（副本管理页的数据概览）
+        data.put("dungeonTotal", dungeonMapper.selectCount(null));
+        data.put("dungeonOnline", dungeonMapper.selectCount(
+                Wrappers.lambdaQuery(Dungeon.class).eq(Dungeon::getStatus, 1)));
 
         // 浏览量合计（单条聚合 SQL）
         List<Object> viewSum = entryService.listObjs(

@@ -49,6 +49,14 @@ public class DataInitializer implements CommandLineRunner {
             // 列已存在 → 忽略
         }
 
+        // --- 老库迁移：star_user 增加 avatar 列（我的主页·头像，预设路径或 base64） ---
+        try {
+            jdbcTemplate.execute("ALTER TABLE star_user ADD COLUMN avatar TEXT DEFAULT NULL "
+                    + "COMMENT '头像：/avatars/xxx.jpg 预设图 或 data:image/...;base64 上传图' AFTER nickname");
+        } catch (DataAccessException ignore) {
+            // 列已存在 → 忽略
+        }
+
         // --- 老库迁移：star_user_emotion 增加 camp 列（我的主页·修炼阵营 1 修士 / 2 妖族） ---
         try {
             jdbcTemplate.execute("ALTER TABLE star_user_emotion ADD COLUMN camp TINYINT NOT NULL DEFAULT 1 "
@@ -83,6 +91,7 @@ public class DataInitializer implements CommandLineRunner {
             admin.setUsername("admin");
             admin.setPassword("123456");
             admin.setNickname("涂山红娘");
+            admin.setAvatar("/avatars/tushan-honghong.jpg");
             admin.setStatus(1);
             admin.setPermission(0);
             admin.setCreatedAt(LocalDateTime.now());

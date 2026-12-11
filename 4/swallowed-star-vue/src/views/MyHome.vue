@@ -34,7 +34,11 @@
       <!-- ===== 名帖卡：用户信息 + 情绪值统计 ===== -->
       <section class="my-card my-idcard">
         <div class="my-id-left">
-          <span class="my-avatar">{{ avatarChar }}</span>
+          <button type="button" class="my-avatar" title="点击更换头像" @click="openAvatarPanel">
+            <img v-if="currentAvatar && !avatarImgFailed" class="avatar-img" :src="currentAvatar" alt="" @error="avatarImgFailed = true" />
+            <template v-else>{{ avatarChar }}</template>
+            <span class="my-avatar-edit" aria-hidden="true">✎</span>
+          </button>
           <div class="my-id-text">
             <h3 class="my-name">
               {{ profile.nickname }}
@@ -86,6 +90,7 @@
             {{ cult.meditatedToday ? '今日已打坐 · 明日再来' : (meditating ? '吐纳中…' : '打坐修炼') }}
           </button>
         </div>
+        <p class="cult-reward-hint">每日一次 · 打坐可得 修为 +40~80、情绪值 +60~100</p>
         <div class="cult-usable">
           <h5 class="cult-col-title">可服用（丹药 / 功法）</h5>
           <p v-if="!(cult.usableItems || []).length" class="my-empty">
@@ -268,7 +273,10 @@
         <p v-if="frTip" class="fr-tip">{{ frTip }}</p>
         <div v-if="frResults.length" class="fr-results">
           <div v-for="u in frResults" :key="u.userId" class="my-task fr-row" :style="{ '--task-color': '#ff9eb5' }">
-            <span class="my-task-glyph fr-avatar">{{ (u.nickname || u.username || '缘')[0] }}</span>
+            <span class="my-task-glyph fr-avatar">
+              {{ (u.nickname || u.username || '缘')[0] }}
+              <img v-if="u.avatar" class="avatar-img" :src="u.avatar" alt="" @error="$event.target.style.display = 'none'" />
+            </span>
             <div class="my-task-text">
               <b>{{ u.nickname }}</b>
               <span>@{{ u.username }} · {{ u.campText }} · {{ u.realmTitle }} · 修为 {{ u.cultivation }}</span>
@@ -289,7 +297,10 @@
           <h5 class="my-col-title is-doing">📨 收到的申请（{{ (friends.incoming || []).length }}）</h5>
           <p v-if="!(friends.incoming || []).length" class="my-empty">暂无递来的红线，先去搜一搜同道中人吧</p>
           <div v-for="r in friends.incoming || []" :key="'in' + r.id" class="my-task is-doing fr-row">
-            <span class="my-task-glyph fr-avatar">{{ (r.nickname || r.username || '缘')[0] }}</span>
+            <span class="my-task-glyph fr-avatar">
+              {{ (r.nickname || r.username || '缘')[0] }}
+              <img v-if="r.avatar" class="avatar-img" :src="r.avatar" alt="" @error="$event.target.style.display = 'none'" />
+            </span>
             <div class="my-task-text">
               <b>{{ r.nickname }}</b>
               <span>
@@ -308,7 +319,10 @@
         <div v-if="(friends.outgoing || []).length" class="fr-col">
           <h5 class="my-col-title">🧶 发出的申请（{{ (friends.outgoing || []).length }}）</h5>
           <div v-for="r in friends.outgoing || []" :key="'out' + r.id" class="my-task fr-row">
-            <span class="my-task-glyph fr-avatar">{{ (r.nickname || r.username || '缘')[0] }}</span>
+            <span class="my-task-glyph fr-avatar">
+              {{ (r.nickname || r.username || '缘')[0] }}
+              <img v-if="r.avatar" class="avatar-img" :src="r.avatar" alt="" @error="$event.target.style.display = 'none'" />
+            </span>
             <div class="my-task-text">
               <b>{{ r.nickname }}</b>
               <span>@{{ r.username }} · {{ r.campText }} · 申请于 {{ r.createdAt || '—' }} · 等待回应</span>
@@ -327,7 +341,10 @@
             class="my-task is-done fr-row"
             :style="{ '--task-color': f.camp === 2 ? '#a78bfa' : '#ff9eb5' }"
           >
-            <span class="my-task-glyph fr-avatar">{{ (f.nickname || f.username || '缘')[0] }}</span>
+            <span class="my-task-glyph fr-avatar">
+              {{ (f.nickname || f.username || '缘')[0] }}
+              <img v-if="f.avatar" class="avatar-img" :src="f.avatar" alt="" @error="$event.target.style.display = 'none'" />
+            </span>
             <div class="my-task-text">
               <b>{{ f.nickname }}</b>
               <span>
@@ -348,16 +365,53 @@
       </section>
     </div>
   </main>
+
+  <!-- ===== 更换头像浮层：预设图库 + 本地上传 ===== -->
+  <div v-if="avatarPanel" class="avatar-mask" @click.self="avatarPanel = false">
+    <div class="avatar-panel" role="dialog" aria-label="更换头像">
+      <header class="avatar-head">
+        <h4>更换头像</h4>
+        <button class="avatar-close" type="button" aria-label="关闭" @click="avatarPanel = false">✕</button>
+      </header>
+      <p class="avatar-hint">从涂山图鉴里挑一张，或上传你自己的图片（自动裁成方形）</p>
+
+      <div class="avatar-grid">
+        <button
+          v-for="a in AVATAR_PRESETS"
+          :key="a.path"
+          type="button"
+          class="avatar-cell"
+          :class="{ active: currentAvatar === a.path }"
+          :title="a.name"
+          @click="chooseAvatar(a.path)"
+        >
+          <img :src="a.path" :alt="a.name" loading="lazy" />
+          <span class="avatar-cell-name">{{ a.name }}</span>
+        </button>
+      </div>
+
+      <div class="avatar-actions">
+        <label class="avatar-upload">
+          <input type="file" accept="image/*" :disabled="avatarSaving" @change="onPickFile" />
+          ⬆ 上传本地图片
+        </label>
+        <button class="avatar-reset" type="button" :disabled="avatarSaving" @click="chooseAvatar('')">
+          恢复默认
+        </button>
+      </div>
+      <p v-if="avatarSaving" class="avatar-saving">头像保存中…</p>
+    </div>
+  </div>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import TopNav from '../components/TopNav.vue'
-import { getSession, fetchMe, logout } from '../composables/useAuth.js'
+import { getSession, fetchMe, logout, currentAvatar, saveSessionAvatar } from '../composables/useAuth.js'
 import { useToast } from '../composables/useToast.js'
 import { fetchOverview } from '../api/home.js'
-import { fetchProfile, updateCamp } from '../api/profile.js'
+import { fetchProfile, updateCamp, updateAvatar } from '../api/profile.js'
 import { fetchCultivation, meditate, useItem } from '../api/cultivation.js'
 import {
   fetchFriends,
@@ -406,6 +460,7 @@ const navs = computed(() => {
   const shopNav = { key: 'shop', label: '兑换商店' }
   const gameNav = { key: 'game', label: '打地鼠' }
   const auctionNav = { key: 'auction', label: '拍卖行' }
+  const dungeonNav = { key: 'dungeon', label: '副本秘境' }
   categories.value.forEach((c, i) => {
     list.push({ key: String(c.id), label: c.name, count: c.count })
     if (i === 0) {
@@ -421,12 +476,123 @@ const navs = computed(() => {
   list.push(shopNav)
   list.push(gameNav)
   list.push(auctionNav)
+  list.push(dungeonNav)
   return list
 })
 
 const avatarChar = computed(() => (profile.value.nickname || nickname.value || '狐')[0])
 const campText = computed(() => (profile.value.camp === 2 ? '妖族' : '修士'))
 const campClass = computed(() => (profile.value.camp === 2 ? 'is-demon' : 'is-cultivator'))
+
+/* ===== 头像更换 ===== */
+const avatarPanel = ref(false)
+const avatarSaving = ref(false)
+const avatarImgFailed = ref(false)
+
+// 预设图库：项目 public/avatars/ 下的涂山人物图
+const AVATAR_PRESETS = [
+  { path: '/avatars/tushan-honghong.jpg', name: '涂山红红' },
+  { path: '/avatars/tushan-susu.jpg', name: '涂山苏苏' },
+  { path: '/avatars/tushan-rongrong.jpg', name: '涂山蓉蓉' },
+  { path: '/avatars/tushan-yaya.jpg', name: '涂山雅雅' },
+  { path: '/avatars/tushan-cheng.jpg', name: '涂山澄' },
+  { path: '/avatars/baiyuechu.jpg', name: '白月初' },
+  { path: '/avatars/dongfang-yuechu.jpg', name: '东方月初' },
+  { path: '/avatars/dongfang-huaizhu.jpg', name: '东方淮竹' },
+  { path: '/avatars/dongfang-qinlan.jpg', name: '东方秦兰' },
+  { path: '/avatars/wangquan-fugui.jpg', name: '王权富贵' },
+  { path: '/avatars/wangquan-baye.jpg', name: '王权霸业' },
+  { path: '/avatars/wangquan-zui.jpg', name: '王权醉' },
+  { path: '/avatars/wangquan-jian.jpg', name: '王权剑' },
+  { path: '/avatars/huandu-luolan.jpg', name: '欢都落兰' },
+  { path: '/avatars/huandu-qingtian.jpg', name: '欢都擎天' },
+  { path: '/avatars/yan-ruyu.jpg', name: '颜如玉' },
+  { path: '/avatars/shikuan.jpg', name: '石宽' },
+  { path: '/avatars/hongxian.jpg', name: '红仙' },
+  { path: '/avatars/hongxianling.jpg', name: '红仙令' },
+  { path: '/avatars/kuqing-shu.jpg', name: '苦情树' },
+  { path: '/avatars/aolai-guo.jpg', name: '傲来国' },
+  { path: '/avatars/baiqien.jpg', name: '白乾' },
+  { path: '/avatars/lvjianwen.jpg', name: '吕建文' },
+  { path: '/avatars/qianliyan.jpg', name: '千里眼' },
+  { path: '/avatars/qingtong.jpg', name: '青铜' },
+  { path: '/avatars/yaomeng.jpg', name: '妖盟' },
+  { path: '/avatars/yaoxinzhai.jpg', name: '妖仙斋' },
+  { path: '/avatars/yimenghui.jpg', name: '一盟会' },
+  { path: '/avatars/yinyuanbu.jpg', name: '姻缘簿' },
+  { path: '/avatars/yiqidaomeng.jpg', name: '一道盟' }
+]
+
+function openAvatarPanel() {
+  avatarImgFailed.value = false
+  avatarPanel.value = true
+}
+
+async function chooseAvatar(path) {
+  if (avatarSaving.value) return
+  avatarSaving.value = true
+  try {
+    const data = await updateAvatar(path || null)
+    if (data) profile.value = data
+    // 同步全局登录头像（顶栏「后台管理」前头像、以及各页 TopNav 即时刷新）
+    saveSessionAvatar(path || '')
+    avatarImgFailed.value = false
+    show(path ? '头像已更换' : '已恢复默认头像', 'ok')
+    avatarPanel.value = false
+  } catch (e) {
+    if (e.code === 401) {
+      logout()
+      router.push('/login')
+      return
+    }
+    show('头像更新失败：' + (e.message || '请稍后再试'), 'err')
+  } finally {
+    avatarSaving.value = false
+  }
+}
+
+/** 本地图片：居中裁成方形并压缩为 256x256 JPEG，转 data URL 交给后端保存 */
+function onPickFile(ev) {
+  const input = ev.target
+  const file = input.files && input.files[0]
+  input.value = '' // 允许重复选择同一文件
+  if (!file) return
+  if (!/^image\//.test(file.type)) {
+    show('请选择图片文件', 'err')
+    return
+  }
+  compressToDataUrl(file, 256)
+    .then((dataUrl) => chooseAvatar(dataUrl))
+    .catch(() => show('图片读取失败，换一张试试', 'err'))
+}
+
+function compressToDataUrl(file, size) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const s = Math.min(img.naturalWidth, img.naturalHeight)
+        const canvas = document.createElement('canvas')
+        canvas.width = size
+        canvas.height = size
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, size, size)
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82)
+        URL.revokeObjectURL(url)
+        resolve(dataUrl)
+      } catch (err) {
+        URL.revokeObjectURL(url)
+        reject(err)
+      }
+    }
+    img.onerror = () => {
+      URL.revokeObjectURL(url)
+      reject(new Error('image load failed'))
+    }
+    img.src = url
+  })
+}
 
 function realmSummary(realms) {
   const list = realms || []
@@ -518,7 +684,11 @@ async function onUse(u) {
 async function loadProfile() {
   try {
     const data = await fetchProfile()
-    if (data) profile.value = data
+    if (data) {
+      profile.value = data
+      // 以服务端头像为准，同步到全局登录态（顶栏等多处即时刷新）
+      if (data.avatar !== undefined) saveSessionAvatar(data.avatar)
+    }
   } catch (e) {
     show('主页数据加载失败：' + (e.message || '请确认后端已启动'), 'err')
   }
@@ -546,6 +716,10 @@ function onNav(n) {
   }
   if (n.key === 'shop') {
     router.push('/shop')
+    return
+  }
+  if (n.key === 'dungeon') {
+    router.push('/dungeon')
     return
   }
   if (n.key === 'auction') {

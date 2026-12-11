@@ -12,3 +12,12 @@ export async function updateCamp(camp) {
   const res = await request('POST', '/profile/camp', { body: { camp } })
   return res.data
 }
+
+/**
+ * 设置头像，返回最新主页数据。
+ * avatar 传 /avatars/xxx.jpg 预设路径或 data:image/...;base64 本地上传；传 null / '' 清空。
+ */
+export async function updateAvatar(avatar) {
+  const res = await request('POST', '/profile/avatar', { body: { avatar } })
+  return res.data
+}

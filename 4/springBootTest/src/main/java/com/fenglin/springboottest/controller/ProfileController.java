@@ -42,6 +42,22 @@ public class ProfileController {
         }
     }
 
+    /** 设置头像：body { avatar: "/avatars/xxx.jpg" 或 "data:image/...;base64,..." } */
+    @PostMapping("/avatar")
+    public Result<ProfileVo> setAvatar(
+            @RequestBody Map<String, String> body,
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
+        Long userId = tokenStore.resolveUserId(authorization);
+        if (userId == null) {
+            return Result.fail(401, "登录已失效，请重新登录");
+        }
+        try {
+            return Result.ok(profileService.setAvatar(userId, body == null ? null : body.get("avatar")));
+        } catch (IllegalStateException e) {
+            return Result.fail(400, e.getMessage());
+        }
+    }
+
     /** 选择修炼阵营：body { camp: 1 修士 / 2 妖族 } */
     @PostMapping("/camp")
     public Result<ProfileVo> setCamp(
