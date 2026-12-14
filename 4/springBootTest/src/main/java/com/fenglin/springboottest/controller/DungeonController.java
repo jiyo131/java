@@ -75,6 +75,23 @@ public class DungeonController {
         }
     }
 
+    /** 使用商店物品：消耗一条兑换记录，并占用一个战斗回合 */
+    @PostMapping("/run/{runId}/use/{recordId}")
+    public Result<DungeonBattle> useItem(
+            @PathVariable Long runId,
+            @PathVariable Long recordId,
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
+        Long userId = tokenStore.resolveUserId(authorization);
+        if (userId == null) {
+            return Result.fail(401, "登录已失效，请重新登录");
+        }
+        try {
+            return Result.ok(dungeonService.useItem(userId, runId, recordId));
+        } catch (IllegalStateException e) {
+            return Result.fail(400, e.getMessage());
+        }
+    }
+
     /** 撤退：本场记为撤退，次数不返还 */
     @PostMapping("/run/{runId}/flee")
     public Result<DungeonBattle> flee(

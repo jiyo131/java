@@ -200,6 +200,30 @@
         <span v-if="floatMe" :key="'m' + floatRound" class="dg-float is-taken">-{{ floatMe }}</span>
       </div>
 
+      <!-- 副本背包：兑换商店物品 -->
+      <div v-if="battle.status === 1" class="dg-items">
+        <div class="dg-items-head">
+          <b>副本背包</b>
+          <span>使用物品消耗一个回合，首领仍会反击</span>
+        </div>
+        <div v-if="(battle.usableItems || []).length" class="dg-item-list">
+          <button
+            v-for="item in battle.usableItems"
+            :key="item.recordId"
+            class="dg-item"
+            :style="{ '--item-color': item.color }"
+            :disabled="busy"
+            :title="item.effectText"
+            @click="onUseItem(item)"
+          >
+            <img v-if="item.icon" :src="item.icon" :alt="item.name" loading="lazy" @error="$event.target.style.display = 'none'" />
+            <template v-else>{{ item.glyph || '🎁' }}</template>
+            <span><b>{{ item.name }}</b><em>{{ item.effectText }}</em></span>
+          </button>
+        </div>
+        <p v-else class="dg-items-empty">背包里还没有可用物品，去兑换商店兑一件吧。</p>
+      </div>
+
       <!-- 出招 -->
       <div v-if="battle.status === 1" class="dg-actions">
         <button class="dg-act is-attack" :disabled="busy" @click="onAct('attack')">
@@ -240,7 +264,7 @@ import TopNav from '../components/TopNav.vue'
 import { getSession, fetchMe, logout } from '../composables/useAuth.js'
 import { useToast } from '../composables/useToast.js'
 import { fetchOverview } from '../api/home.js'
-import { fetchDungeon, startDungeon, actDungeon, fleeDungeon } from '../api/dungeon.js'
+import { fetchDungeon, startDungeon, actDungeon, useDungeonItem, fleeDungeon } from '../api/dungeon.js'
 
 const router = useRouter()
 const { show } = useToast()
@@ -409,6 +433,33 @@ async function onAct(action) {
       return
     }
     show(e.message || '这一招没能使出来', 'err')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onUseItem(item) {
+  if (busy.value || !battle.value || battle.value.status !== 1 || !item) return
+  busy.value = true
+  try {
+    const data = await useDungeonItem(battle.value.runId, item.recordId)
+    applyBattle(data)
+    if (data.status === 2) {
+      purseBump.value = true
+      setTimeout(() => {
+        purseBump.value = false
+      }, 900)
+      loadBoard(true)
+    } else if (data.status === 3) {
+      loadBoard(true)
+    }
+  } catch (e) {
+    if (e.code === 401) {
+      logout()
+      router.push('/login')
+      return
+    }
+    show(e.message || '这件宝贝没能用出去', 'err')
   } finally {
     busy.value = false
   }

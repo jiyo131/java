@@ -42,6 +42,9 @@ public class DungeonRun {
     /** 已进行回合数 */
     private Integer roundNo;
 
+    /** 本场功法提供的攻击加成 */
+    private Integer attackBonus;
+
     /** 1 战斗中 / 2 通关 / 3 阵亡 / 4 撤退 */
     private Integer status;
 

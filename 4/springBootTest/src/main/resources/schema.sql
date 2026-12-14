@@ -349,6 +349,7 @@ CREATE TABLE IF NOT EXISTS star_dungeon_run (
   boss_hp       INT      NOT NULL DEFAULT 0      COMMENT '首领剩余血量',
   boss_max_hp   INT      NOT NULL DEFAULT 0      COMMENT '首领血量上限',
   round_no      INT      NOT NULL DEFAULT 0      COMMENT '已进行回合数',
+  attack_bonus  INT      NOT NULL DEFAULT 0      COMMENT '本场功法提供的攻击加成',
   status        TINYINT  NOT NULL DEFAULT 1      COMMENT '1 战斗中 / 2 通关 / 3 阵亡 / 4 撤退',
   damage_dealt  INT      NOT NULL DEFAULT 0      COMMENT '累计造成伤害',
   damage_taken  INT      NOT NULL DEFAULT 0      COMMENT '累计受到伤害',

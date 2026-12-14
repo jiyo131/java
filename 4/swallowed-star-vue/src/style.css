@@ -2252,6 +2252,24 @@ body.modal-locked .home-shell{overflow:hidden}
 .dg-logs p{animation:dgLogIn .22s ease both}
 @keyframes dgLogIn{from{opacity:0;transform:translateX(-4px)}to{opacity:1;transform:none}}
 
+.dg-items{margin-top:6px;padding:10px;border-radius:14px;border:1px solid var(--panel-line);background:rgba(0,0,0,.22)}
+.dg-items-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.dg-items-head b{font-size:12px;letter-spacing:1.5px;color:#fff}
+.dg-items-head span{font-size:10px;color:var(--muted)}
+.dg-item-list{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px}
+.dg-item{
+  flex:0 0 auto;display:flex;align-items:center;gap:8px;max-width:220px;padding:7px 10px;
+  border-radius:11px;cursor:pointer;border:1px solid color-mix(in srgb,var(--item-color) 45%,transparent);
+  background:rgba(255,255,255,.04);transition:.18s;text-align:left;
+}
+.dg-item img,.dg-item>template{width:26px;height:26px;object-fit:contain}
+.dg-item>span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.dg-item b{font-size:11px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dg-item em{font-size:9px;font-style:normal;color:var(--item-color);white-space:nowrap}
+.dg-item:hover:not(:disabled){transform:translateY(-1px);border-color:var(--item-color);box-shadow:0 0 14px color-mix(in srgb,var(--item-color) 25%,transparent)}
+.dg-item:disabled{opacity:.4;cursor:not-allowed}
+.dg-items-empty{margin:0;font-size:10.5px;color:var(--muted);letter-spacing:.3px}
+
 .dg-actions{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:6px}
 .dg-act{
   display:flex;flex-direction:column;align-items:center;gap:3px;padding:11px 8px;

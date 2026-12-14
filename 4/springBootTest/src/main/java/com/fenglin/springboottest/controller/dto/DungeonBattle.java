@@ -71,4 +71,31 @@ public class DungeonBattle {
     private Integer totalCultivation = 0;
 
     private String message;
+
+    /** 当前战斗中可使用的商店物品（一条未使用兑换记录 = 一个可用物品） */
+    private List<UsableItem> usableItems = new ArrayList<>();
+
+    /** 副本内可使用的商店物品 */
+    @Data
+    public static class UsableItem {
+
+        private Long recordId;
+
+        private Long itemId;
+
+        private String name;
+
+        private String glyph;
+
+        private String icon;
+
+        private String color;
+
+        private String category;
+
+        private String categoryText;
+
+        /** 当前战斗中的效果说明 */
+        private String effectText;
+    }
 }

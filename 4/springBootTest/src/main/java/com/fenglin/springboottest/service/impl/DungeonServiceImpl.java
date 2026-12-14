@@ -1,15 +1,20 @@
 package com.fenglin.springboottest.service.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fenglin.springboottest.common.Categories;
 import com.fenglin.springboottest.common.RealmLadder;
 import com.fenglin.springboottest.controller.dto.DungeonBattle;
 import com.fenglin.springboottest.controller.dto.DungeonOverview;
 import com.fenglin.springboottest.entity.Dungeon;
 import com.fenglin.springboottest.entity.DungeonRun;
+import com.fenglin.springboottest.entity.ShopItem;
+import com.fenglin.springboottest.entity.ShopRecord;
 import com.fenglin.springboottest.entity.UserCultivation;
 import com.fenglin.springboottest.entity.UserEmotion;
 import com.fenglin.springboottest.mapper.DungeonMapper;
 import com.fenglin.springboottest.mapper.DungeonRunMapper;
+import com.fenglin.springboottest.mapper.ShopItemMapper;
+import com.fenglin.springboottest.mapper.ShopRecordMapper;
 import com.fenglin.springboottest.mapper.UserCultivationMapper;
 import com.fenglin.springboottest.mapper.UserEmotionMapper;
 import com.fenglin.springboottest.service.DungeonService;
@@ -85,6 +90,12 @@ public class DungeonServiceImpl implements DungeonService {
 
     @Autowired
     private UserEmotionMapper emotionMapper;
+
+    @Autowired
+    private ShopRecordMapper shopRecordMapper;
+
+    @Autowired
+    private ShopItemMapper shopItemMapper;
 
     /* ================= 面板 ================= */
 
@@ -205,6 +216,7 @@ public class DungeonServiceImpl implements DungeonService {
         run.setBossHp(nvl(d.getBossHp()));
         run.setBossMaxHp(nvl(d.getBossHp()));
         run.setRoundNo(0);
+        run.setAttackBonus(0);
         run.setStatus(DungeonRun.STATUS_FIGHTING);
         run.setDamageDealt(0);
         run.setDamageTaken(0);
@@ -231,7 +243,7 @@ public class DungeonServiceImpl implements DungeonService {
         }
 
         int cultivation = nvl(cultivationOf(userId).getTotalCultivation());
-        int atk = playerAtk(cultivation);
+        int atk = playerAtk(cultivation) + nvl(run.getAttackBonus());
         int round = nvl(run.getRoundNo()) + 1;
         double rage = rageOf(round);
         ThreadLocalRandom rnd = ThreadLocalRandom.current();
@@ -329,6 +341,127 @@ public class DungeonServiceImpl implements DungeonService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public synchronized DungeonBattle useItem(Long userId, Long runId, Long recordId) {
+        DungeonRun run = loadRun(userId, runId);
+        if (nvl(run.getStatus()) != DungeonRun.STATUS_FIGHTING) {
+            throw new IllegalStateException("这场对战已经结束了");
+        }
+        Dungeon d = dungeonMapper.selectById(run.getDungeonId());
+        if (d == null) {
+            throw new IllegalStateException("秘境已消失");
+        }
+
+        ShopRecord record = recordId == null ? null : shopRecordMapper.selectById(recordId);
+        if (record == null || userId == null || !userId.equals(record.getUserId())) {
+            throw new IllegalStateException("没有这件宝贝的兑换记录");
+        }
+        if (ShopRecord.STATUS_USED == nvl(record.getUsed())) {
+            throw new IllegalStateException("这件宝贝已经用掉了");
+        }
+        ShopItem item = shopItemMapper.selectById(record.getItemId());
+        if (item == null) {
+            throw new IllegalStateException("宝贝已下架，无法使用");
+        }
+        String category = item.getCategory();
+        if (!ShopItem.CAT_FABAO.equals(category)
+                && !ShopItem.CAT_DANYAO.equals(category)
+                && !ShopItem.CAT_GONGFA.equals(category)) {
+            throw new IllegalStateException("这件宝贝不能在副本中使用");
+        }
+
+        // 原子消耗，避免与主页服用、重复点击并发扣掉同一件物品
+        if (shopRecordMapper.consumeOnce(userId, recordId) != 1) {
+            throw new IllegalStateException("这件宝贝已经被用掉了");
+        }
+
+        int cultivation = nvl(cultivationOf(userId).getTotalCultivation());
+        int round = nvl(run.getRoundNo()) + 1;
+        double rage = rageOf(round);
+        ThreadLocalRandom rnd = ThreadLocalRandom.current();
+        List<String> logs = new ArrayList<>();
+        int dealt = 0;
+        int taken = 0;
+
+        if (ShopItem.CAT_DANYAO.equals(category)) {
+            int before = nvl(run.getPlayerHp());
+            int heal = itemHeal(item, nvl(run.getPlayerMaxHp()));
+            run.setPlayerHp(Math.min(nvl(run.getPlayerMaxHp()), before + heal));
+            int healed = nvl(run.getPlayerHp()) - before;
+            logs.add("你服用「" + item.getName() + "」，气血 +" + healed + "。");
+            taken = bossHit(d, rage, 1.0, rnd);
+        } else if (ShopItem.CAT_GONGFA.equals(category)) {
+            int bonus = itemAttackBonus(item);
+            run.setAttackBonus(nvl(run.getAttackBonus()) + bonus);
+            logs.add("你参悟「" + item.getName() + "」，本场攻击 +" + bonus + "。");
+            dealt = playerHit(playerAtk(cultivation) + nvl(run.getAttackBonus()), 1.0, rnd);
+            run.setBossHp(Math.max(0, nvl(run.getBossHp()) - dealt));
+            logs.add("功法流转，你对「" + d.getBossName() + "」造成 " + dealt + " 点伤害。");
+            if (nvl(run.getBossHp()) > 0) {
+                taken = bossHit(d, rage, 1.0, rnd);
+            }
+        } else {
+            dealt = itemDamage(item);
+            run.setBossHp(Math.max(0, nvl(run.getBossHp()) - dealt));
+            logs.add("你祭出「" + item.getName() + "」，对「" + d.getBossName() + "」造成 "
+                    + dealt + " 点伤害。");
+            if (nvl(run.getBossHp()) > 0) {
+                taken = bossHit(d, rage, 1.0, rnd);
+            }
+        }
+
+        if (nvl(run.getBossHp()) > 0) {
+            run.setPlayerHp(Math.max(0, nvl(run.getPlayerHp()) - taken));
+            logs.add(d.getBossName() + " 反手一击，你受到 " + taken + " 点伤害。");
+        }
+
+        int status = DungeonRun.STATUS_FIGHTING;
+        int rewardEmotion = 0;
+        int rewardCultivation = 0;
+        if (nvl(run.getBossHp()) <= 0) {
+            status = DungeonRun.STATUS_WIN;
+            rewardEmotion = nvl(d.getRewardEmotion());
+            rewardCultivation = nvl(d.getRewardCultivation());
+            logs.add("「" + d.getBossName() + "」散作一缕青烟，秘境通关！");
+        } else if (nvl(run.getPlayerHp()) <= 0) {
+            status = DungeonRun.STATUS_LOSE;
+            logs.add("你力竭倒下，被「" + d.getBossName() + "」送出了秘境…");
+        }
+
+        run.setRoundNo(round);
+        run.setDamageDealt(nvl(run.getDamageDealt()) + dealt);
+        run.setDamageTaken(nvl(run.getDamageTaken()) + taken);
+        run.setStatus(status);
+        if (status != DungeonRun.STATUS_FIGHTING) {
+            run.setFinishedAt(LocalDateTime.now());
+        }
+        runMapper.updateById(run);
+
+        if (status == DungeonRun.STATUS_WIN) {
+            grantRewards(userId, rewardEmotion, rewardCultivation);
+        }
+
+        int latestCultivation = nvl(cultivationOf(userId).getTotalCultivation());
+        DungeonBattle battle = baseBattle(d, run, latestCultivation, walletOf(userId));
+        battle.setLogs(logs);
+        battle.setDealtDamage(dealt);
+        battle.setTakenDamage(taken);
+        battle.setCrit(false);
+        battle.setStatus(status);
+        battle.setStatusText(statusText(status));
+        battle.setRewardEmotion(rewardEmotion);
+        battle.setRewardCultivation(rewardCultivation);
+        if (status == DungeonRun.STATUS_WIN) {
+            battle.setMessage("通关！情绪值 +" + rewardEmotion + "，修为 +" + rewardCultivation);
+        } else if (status == DungeonRun.STATUS_LOSE) {
+            battle.setMessage("你倒在了 " + d.getBossName() + " 面前，明日再来");
+        } else {
+            battle.setMessage("第 " + round + " 回合");
+        }
+        return battle;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public synchronized DungeonBattle flee(Long userId, Long runId) {
         DungeonRun run = loadRun(userId, runId);
         if (nvl(run.getStatus()) != DungeonRun.STATUS_FIGHTING) {
@@ -391,7 +524,7 @@ public class DungeonServiceImpl implements DungeonService {
         b.setBossColor(d.getBossColor());
         b.setPlayerHp(nvl(run.getPlayerHp()));
         b.setPlayerMaxHp(nvl(run.getPlayerMaxHp()));
-        b.setPlayerAtk(playerAtk(cultivation));
+        b.setPlayerAtk(playerAtk(cultivation) + nvl(run.getAttackBonus()));
         b.setBossHp(nvl(run.getBossHp()));
         b.setBossMaxHp(nvl(run.getBossMaxHp()));
         b.setBossAtk(nvl(d.getBossAtk()));
@@ -401,7 +534,73 @@ public class DungeonServiceImpl implements DungeonService {
         b.setStatusText(statusText(nvl(run.getStatus())));
         b.setTotalEmotion(wallet == null ? 0 : nvl(wallet.getEmotion()));
         b.setTotalCultivation(cultivation);
+        b.setUsableItems(usableItems(run.getUserId(), nvl(run.getPlayerMaxHp())));
         return b;
+    }
+
+    /** 副本背包：所有未使用的商店兑换记录，按最近兑入优先 */
+    private List<DungeonBattle.UsableItem> usableItems(Long userId, int maxHp) {
+        List<ShopRecord> records = shopRecordMapper.selectList(Wrappers.lambdaQuery(ShopRecord.class)
+                .eq(ShopRecord::getUserId, userId)
+                .eq(ShopRecord::getUsed, ShopRecord.STATUS_UNUSED)
+                .orderByDesc(ShopRecord::getId));
+        if (records.isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        Map<Long, ShopItem> items = new HashMap<>(records.size() * 2);
+        for (ShopItem item : shopItemMapper.selectBatchIds(
+                records.stream().map(ShopRecord::getItemId).distinct().toList())) {
+            items.put(item.getId(), item);
+        }
+
+        List<DungeonBattle.UsableItem> list = new ArrayList<>(records.size());
+        for (ShopRecord record : records) {
+            ShopItem item = items.get(record.getItemId());
+            if (item == null || (!ShopItem.CAT_FABAO.equals(item.getCategory())
+                    && !ShopItem.CAT_DANYAO.equals(item.getCategory())
+                    && !ShopItem.CAT_GONGFA.equals(item.getCategory()))) {
+                continue;
+            }
+            DungeonBattle.UsableItem row = new DungeonBattle.UsableItem();
+            row.setRecordId(record.getId());
+            row.setItemId(item.getId());
+            row.setName(item.getName());
+            row.setGlyph(item.getGlyph() == null || item.getGlyph().isEmpty() ? "🎁" : item.getGlyph());
+            row.setIcon(item.getIcon());
+            row.setColor(item.getColor() == null || item.getColor().isEmpty() ? "#ff9eb5" : item.getColor());
+            row.setCategory(item.getCategory());
+            row.setCategoryText(Categories.textOf(item.getCategory()));
+            row.setEffectText(itemEffectText(item, maxHp));
+            list.add(row);
+        }
+        return list;
+    }
+
+    private String itemEffectText(ShopItem item, int maxHp) {
+        if (ShopItem.CAT_DANYAO.equals(item.getCategory())) {
+            return "回复 " + itemHeal(item, maxHp) + " 气血";
+        }
+        if (ShopItem.CAT_GONGFA.equals(item.getCategory())) {
+            return "本场攻击 +" + itemAttackBonus(item);
+        }
+        return "造成 " + itemDamage(item) + " 伤害";
+    }
+
+    /** 丹药按修为收益换算，单次最多回复半血，避免稀有丹直接满血 */
+    private int itemHeal(ShopItem item, int maxHp) {
+        int heal = Math.max(20, nvl(item.getExpGain()) * 2);
+        return Math.min(Math.max(0, maxHp / 2), heal);
+    }
+
+    /** 功法按修为收益换算本场攻击加成 */
+    private int itemAttackBonus(ShopItem item) {
+        return Math.max(2, (int) Math.ceil(nvl(item.getExpGain()) / 5.0));
+    }
+
+    /** 法宝没有修为收益，按兑换价格换算一次性伤害 */
+    private int itemDamage(ShopItem item) {
+        return Math.max(15, (int) Math.round(nvl(item.getPrice()) / 8.0));
     }
 
     private List<DungeonOverview.RecordRow> buildRecords(List<DungeonRun> runs) {

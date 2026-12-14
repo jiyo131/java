@@ -65,6 +65,14 @@ public class DataInitializer implements CommandLineRunner {
             // 列已存在 → 忽略
         }
 
+        // --- 老库迁移：star_dungeon_run 增加 attack_bonus 列（副本内功法攻击加成） ---
+        try {
+            jdbcTemplate.execute("ALTER TABLE star_dungeon_run ADD COLUMN attack_bonus INT NOT NULL DEFAULT 0 "
+                    + "COMMENT '本场功法提供的攻击加成' AFTER round_no");
+        } catch (DataAccessException ignore) {
+            // 列已存在（Duplicate column name）→ 忽略
+        }
+
         // --- 密码明文化迁移：历史 BCrypt 密码（$2 开头）重置为明文演示口令 ---
         try {
             List<User> legacy = userService.lambdaQuery()

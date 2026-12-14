@@ -20,6 +20,9 @@ public interface DungeonService {
     /** 出一招：action = attack 攻击 / guard 御守 / power 全力一击 */
     DungeonBattle act(Long userId, Long runId, String action);
 
+    /** 在战斗中使用一件商店物品，消耗兑换记录并占用一个回合 */
+    DungeonBattle useItem(Long userId, Long runId, Long recordId);
+
     /** 中途撤退（不消耗额外次数，本场记为撤退） */
     DungeonBattle flee(Long userId, Long runId);
 }
