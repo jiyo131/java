@@ -17,6 +17,9 @@ public interface DungeonService {
     /** 开一场副本：校验境界门槛与每日次数，创建对战记录 */
     DungeonBattle start(Long userId, Long dungeonId);
 
+    /** 查询最近一场进行中的对战，用于刷新页面后恢复；没有则返回 null */
+    DungeonBattle activeBattle(Long userId);
+
     /** 出一招：action = attack 攻击 / guard 御守 / power 全力一击 */
     DungeonBattle act(Long userId, Long runId, String action);
 

@@ -41,6 +41,17 @@ public class DungeonController {
         return Result.ok(dungeonService.overview(userId));
     }
 
+    /** 恢复最近一场进行中的对战；没有则 data 为 null */
+    @GetMapping("/run/active")
+    public Result<DungeonBattle> activeBattle(
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
+        Long userId = tokenStore.resolveUserId(authorization);
+        if (userId == null) {
+            return Result.fail(401, "登录已失效，请重新登录");
+        }
+        return Result.ok(dungeonService.activeBattle(userId));
+    }
+
     /** 踏入秘境：创建一场对战 */
     @PostMapping("/{dungeonId}/start")
     public Result<DungeonBattle> start(

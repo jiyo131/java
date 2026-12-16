@@ -7,6 +7,12 @@ export async function fetchDungeon() {
   return res.data
 }
 
+/** 查询最近一场进行中的对战，用于刷新后恢复 */
+export async function fetchActiveDungeon() {
+  const res = await request('GET', '/dungeon/run/active')
+  return res.data
+}
+
 /** 踏入秘境，创建一场对战 */
 export async function startDungeon(dungeonId) {
   const res = await request('POST', `/dungeon/${dungeonId}/start`)

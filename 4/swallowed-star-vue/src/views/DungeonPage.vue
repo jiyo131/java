@@ -68,6 +68,11 @@
         </div>
       </section>
 
+      <div v-if="activeRun" class="dg-resume">
+        <span>你有一场「{{ activeRun.name }}」尚未结束，第 {{ Math.max(1, activeRun.roundNo + 1) }} 回合。</span>
+        <button class="dg-enter" @click="resumeBattle">继续对战</button>
+      </div>
+
       <!-- ===== 副本列表 ===== -->
       <p v-if="loading" class="shop-state">秘境正在开启…</p>
       <p v-else-if="loadError" class="shop-state is-err">
@@ -158,7 +163,10 @@
       <header class="dg-battle-head">
         <div class="dg-battle-title">
           <span class="dg-battle-name">{{ battle.name }}</span>
-          <span class="dg-battle-round">第 {{ Math.max(battle.roundNo, 1) }} 回合 · 首领狂怒 ×{{ (battle.bossRage || 1).toFixed(1) }}</span>
+          <span class="dg-battle-round">
+            第 {{ Math.max(battle.roundNo, 1) }} 回合 · 首领狂怒 ×{{ (battle.bossRage || 1).toFixed(1) }}
+            <em class="dg-phase" :class="{ 'is-enrage': battle.bossPhase === 2 }">{{ battle.bossPhaseText || '常势' }}</em>
+          </span>
         </div>
         <button class="dg-battle-close" :disabled="busy" @click="onFlee">撤离</button>
       </header>
@@ -264,7 +272,7 @@ import TopNav from '../components/TopNav.vue'
 import { getSession, fetchMe, logout } from '../composables/useAuth.js'
 import { useToast } from '../composables/useToast.js'
 import { fetchOverview } from '../api/home.js'
-import { fetchDungeon, startDungeon, actDungeon, useDungeonItem, fleeDungeon } from '../api/dungeon.js'
+import { fetchDungeon, fetchActiveDungeon, startDungeon, actDungeon, useDungeonItem, fleeDungeon } from '../api/dungeon.js'
 
 const router = useRouter()
 const { show } = useToast()
@@ -282,6 +290,7 @@ const busy = ref(false)
 const purseBump = ref(false)
 
 const battle = ref(null)
+const activeRun = ref(null)
 const logs = ref([])
 const floatBoss = ref(0)
 const floatMe = ref(0)
@@ -295,7 +304,8 @@ const dungeons = computed(() => board.value.dungeons || [])
 const shownLogs = computed(() => logs.value.slice(-9))
 const bossAtkNow = computed(() => {
   if (!battle.value) return 0
-  return Math.round((battle.value.bossAtk || 0) * (battle.value.bossRage || 1))
+  const phaseRate = battle.value.bossPhase === 2 ? 1.2 : 1
+  return Math.round((battle.value.bossAtk || 0) * (battle.value.bossRage || 1) * phaseRate)
 })
 
 // 导航与其它一级页面保持一致，副本排在「拍卖行」之后
@@ -390,12 +400,20 @@ function applyBattle(data) {
   }, 1200)
 }
 
+function resumeBattle() {
+  if (!activeRun.value) return
+  logs.value = []
+  applyBattle(activeRun.value)
+  activeRun.value = null
+}
+
 async function onEnter(d) {
   if (startingId.value !== null) return
   startingId.value = d.id
   logs.value = []
   try {
     const data = await startDungeon(d.id)
+    activeRun.value = null
     applyBattle(data)
     show('秘境已开启，出招吧', 'ok')
   } catch (e) {
@@ -498,6 +516,7 @@ function onAgain() {
 
 function closeBattle() {
   battle.value = null
+  activeRun.value = null
   logs.value = []
   floatBoss.value = 0
   floatMe.value = 0
@@ -533,5 +552,13 @@ onMounted(async () => {
   nickname.value = me.nickname || me.username || nickname.value
   isAdmin.value = me.permission === 0
   await Promise.all([loadBoard(), loadOverview()])
+  try {
+    activeRun.value = await fetchActiveDungeon()
+  } catch (e) {
+    if (e.code === 401) {
+      logout()
+      router.push('/login')
+    }
+  }
 })
 </script>

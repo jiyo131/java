@@ -44,7 +44,9 @@ import java.util.concurrent.ThreadLocalRandom;
  *  - 攻击：1.0 倍伤害，12% 会心 1.5 倍；首领反击 1.0 倍；
  *  - 御守：回复 15% 上限血量，首领反击仅 0.45 倍；
  *  - 全力：1.8 倍伤害，但被反击 1.5 倍，且气血不足 30% 使不出；
+ *  - 首领半血进入狂怒：攻击额外提高 20%；破势命中当回合首领无法反击。
  *  - 通关：情绪值 + 修为双奖励（钱包 emotion/total_gain 同步累加）；阵亡/撤退无奖励。
+ *  - 同一玩家的战斗操作在事务内锁定玩家行，并以回合号条件更新，避免并发重复结算。
  */
 @Service
 public class DungeonServiceImpl implements DungeonService {
@@ -62,6 +64,10 @@ public class DungeonServiceImpl implements DungeonService {
     /** 首领狂怒 */
     private static final double RAGE_STEP = 0.08;
     private static final double RAGE_CAP = 2.5;
+
+    /** 首领半血进入狂怒，攻击额外提高 20%；破势命中当回合不反击 */
+    private static final double ENRAGE_HP_RATE = 0.50;
+    private static final double ENRAGE_ATK_RATE = 1.20;
 
     /** 招式系数 */
     private static final double GUARD_HEAL_RATE = 0.15;
@@ -186,6 +192,7 @@ public class DungeonServiceImpl implements DungeonService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public synchronized DungeonBattle start(Long userId, Long dungeonId) {
+        runMapper.lockPlayer(userId);
         Dungeon d = dungeonId == null ? null : dungeonMapper.selectById(dungeonId);
         if (d == null || nvl(d.getStatus()) != 1) {
             throw new IllegalStateException("这个秘境暂时关闭了");
@@ -233,6 +240,7 @@ public class DungeonServiceImpl implements DungeonService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public synchronized DungeonBattle act(Long userId, Long runId, String action) {
+        runMapper.lockPlayer(userId);
         DungeonRun run = loadRun(userId, runId);
         if (nvl(run.getStatus()) != DungeonRun.STATUS_FIGHTING) {
             throw new IllegalStateException("这场对战已经结束了");
@@ -252,10 +260,12 @@ public class DungeonServiceImpl implements DungeonService {
             throw new IllegalStateException("没有这个招式");
         }
 
+        int previousRound = nvl(run.getRoundNo());
         List<String> logs = new ArrayList<>();
         int dealt = 0;
         int taken = 0;
         boolean crit = false;
+        boolean enrageBroken = false;
 
         if (ACT_GUARD.equals(act)) {
             int before = nvl(run.getPlayerHp());
@@ -265,7 +275,7 @@ public class DungeonServiceImpl implements DungeonService {
             logs.add(healed > 0
                     ? "你凝神御守，气机回稳，气血 +" + healed
                     : "你凝神御守，气血虽已充盈，气机却更沉稳了");
-            taken = bossHit(d, rage, GUARD_TAKEN_RATE, rnd);
+            taken = bossHit(run, d, rage, GUARD_TAKEN_RATE, rnd);
         } else {
             boolean power = ACT_POWER.equals(act);
             if (power && nvl(run.getPlayerHp()) <= Math.round(nvl(run.getPlayerMaxHp()) * POWER_HP_GATE)) {
@@ -276,15 +286,15 @@ public class DungeonServiceImpl implements DungeonService {
                 crit = true;
                 dealt = (int) Math.round(dealt * CRIT_RATE);
             }
-            run.setBossHp(Math.max(0, nvl(run.getBossHp()) - dealt));
+            enrageBroken = damageBoss(run, d, dealt, logs);
             logs.add((power ? "你倾尽全力一击，" : "你出手攻击，") + "对「" + d.getBossName() + "」造成 "
                     + dealt + " 点伤害" + (crit ? "（会心一击！）" : ""));
-            if (nvl(run.getBossHp()) > 0) {
-                taken = bossHit(d, rage, power ? POWER_TAKEN_RATE : 1.0, rnd);
+            if (nvl(run.getBossHp()) > 0 && !enrageBroken) {
+                taken = bossHit(run, d, rage, power ? POWER_TAKEN_RATE : 1.0, rnd);
             }
         }
 
-        if (nvl(run.getBossHp()) > 0) {
+        if (nvl(run.getBossHp()) > 0 && taken > 0) {
             run.setPlayerHp(Math.max(0, nvl(run.getPlayerHp()) - taken));
             logs.add(d.getBossName() + " 反手一击，你受到 " + taken + " 点伤害"
                     + (ACT_GUARD.equals(act) ? "（御守减伤）" : ""));
@@ -313,7 +323,7 @@ public class DungeonServiceImpl implements DungeonService {
         if (status != DungeonRun.STATUS_FIGHTING) {
             run.setFinishedAt(LocalDateTime.now());
         }
-        runMapper.updateById(run);
+        saveFightingResult(run, previousRound);
 
         if (status == DungeonRun.STATUS_WIN) {
             grantRewards(userId, rewardEmotion, rewardCultivation);
@@ -342,6 +352,7 @@ public class DungeonServiceImpl implements DungeonService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public synchronized DungeonBattle useItem(Long userId, Long runId, Long recordId) {
+        runMapper.lockPlayer(userId);
         DungeonRun run = loadRun(userId, runId);
         if (nvl(run.getStatus()) != DungeonRun.STATUS_FIGHTING) {
             throw new IllegalStateException("这场对战已经结束了");
@@ -378,9 +389,11 @@ public class DungeonServiceImpl implements DungeonService {
         int round = nvl(run.getRoundNo()) + 1;
         double rage = rageOf(round);
         ThreadLocalRandom rnd = ThreadLocalRandom.current();
+        int previousRound = nvl(run.getRoundNo());
         List<String> logs = new ArrayList<>();
         int dealt = 0;
         int taken = 0;
+        boolean enrageBroken = false;
 
         if (ShopItem.CAT_DANYAO.equals(category)) {
             int before = nvl(run.getPlayerHp());
@@ -388,28 +401,28 @@ public class DungeonServiceImpl implements DungeonService {
             run.setPlayerHp(Math.min(nvl(run.getPlayerMaxHp()), before + heal));
             int healed = nvl(run.getPlayerHp()) - before;
             logs.add("你服用「" + item.getName() + "」，气血 +" + healed + "。");
-            taken = bossHit(d, rage, 1.0, rnd);
+            taken = bossHit(run, d, rage, 1.0, rnd);
         } else if (ShopItem.CAT_GONGFA.equals(category)) {
             int bonus = itemAttackBonus(item);
             run.setAttackBonus(nvl(run.getAttackBonus()) + bonus);
             logs.add("你参悟「" + item.getName() + "」，本场攻击 +" + bonus + "。");
             dealt = playerHit(playerAtk(cultivation) + nvl(run.getAttackBonus()), 1.0, rnd);
-            run.setBossHp(Math.max(0, nvl(run.getBossHp()) - dealt));
+            enrageBroken = damageBoss(run, d, dealt, logs);
             logs.add("功法流转，你对「" + d.getBossName() + "」造成 " + dealt + " 点伤害。");
-            if (nvl(run.getBossHp()) > 0) {
-                taken = bossHit(d, rage, 1.0, rnd);
+            if (nvl(run.getBossHp()) > 0 && !enrageBroken) {
+                taken = bossHit(run, d, rage, 1.0, rnd);
             }
         } else {
             dealt = itemDamage(item);
-            run.setBossHp(Math.max(0, nvl(run.getBossHp()) - dealt));
+            enrageBroken = damageBoss(run, d, dealt, logs);
             logs.add("你祭出「" + item.getName() + "」，对「" + d.getBossName() + "」造成 "
                     + dealt + " 点伤害。");
-            if (nvl(run.getBossHp()) > 0) {
-                taken = bossHit(d, rage, 1.0, rnd);
+            if (nvl(run.getBossHp()) > 0 && !enrageBroken) {
+                taken = bossHit(run, d, rage, 1.0, rnd);
             }
         }
 
-        if (nvl(run.getBossHp()) > 0) {
+        if (nvl(run.getBossHp()) > 0 && taken > 0) {
             run.setPlayerHp(Math.max(0, nvl(run.getPlayerHp()) - taken));
             logs.add(d.getBossName() + " 反手一击，你受到 " + taken + " 点伤害。");
         }
@@ -434,7 +447,7 @@ public class DungeonServiceImpl implements DungeonService {
         if (status != DungeonRun.STATUS_FIGHTING) {
             run.setFinishedAt(LocalDateTime.now());
         }
-        runMapper.updateById(run);
+        saveFightingResult(run, previousRound);
 
         if (status == DungeonRun.STATUS_WIN) {
             grantRewards(userId, rewardEmotion, rewardCultivation);
@@ -463,6 +476,7 @@ public class DungeonServiceImpl implements DungeonService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public synchronized DungeonBattle flee(Long userId, Long runId) {
+        runMapper.lockPlayer(userId);
         DungeonRun run = loadRun(userId, runId);
         if (nvl(run.getStatus()) != DungeonRun.STATUS_FIGHTING) {
             throw new IllegalStateException("这场对战已经结束了");
@@ -474,7 +488,7 @@ public class DungeonServiceImpl implements DungeonService {
 
         run.setStatus(DungeonRun.STATUS_FLEE);
         run.setFinishedAt(LocalDateTime.now());
-        runMapper.updateById(run);
+        saveFightingResult(run, nvl(run.getRoundNo()));
 
         int cultivation = nvl(cultivationOf(userId).getTotalCultivation());
         DungeonBattle battle = baseBattle(d, run, cultivation, walletOf(userId));
@@ -483,7 +497,53 @@ public class DungeonServiceImpl implements DungeonService {
         return battle;
     }
 
+    @Override
+    public DungeonBattle activeBattle(Long userId) {
+        List<DungeonRun> runs = runMapper.selectList(Wrappers.lambdaQuery(DungeonRun.class)
+                .eq(DungeonRun::getUserId, userId)
+                .eq(DungeonRun::getStatus, DungeonRun.STATUS_FIGHTING)
+                .orderByDesc(DungeonRun::getId)
+                .last("LIMIT 1"));
+        if (runs.isEmpty()) {
+            return null;
+        }
+        DungeonRun run = runs.get(0);
+        Dungeon d = dungeonMapper.selectById(run.getDungeonId());
+        if (d == null || nvl(d.getStatus()) != 1) {
+            return null;
+        }
+        DungeonBattle battle = baseBattle(d, run,
+                nvl(cultivationOf(userId).getTotalCultivation()), walletOf(userId));
+        battle.getLogs().add("已恢复进行中的对战，当前第 " + Math.max(1, nvl(run.getRoundNo()) + 1) + " 回合。");
+        return battle;
+    }
+
     /* ================= 内部辅助 ================= */
+
+    /** 条件更新作为最后防线；旧请求不能覆盖新回合或重复结算。 */
+    private void saveFightingResult(DungeonRun run, int expectedRound) {
+        int updated = runMapper.update(run, Wrappers.lambdaUpdate(DungeonRun.class)
+                .eq(DungeonRun::getId, run.getId())
+                .eq(DungeonRun::getStatus, DungeonRun.STATUS_FIGHTING)
+                .eq(DungeonRun::getRoundNo, expectedRound));
+        if (updated != 1) {
+            throw new IllegalStateException("对战状态已变化，请刷新后重试");
+        }
+    }
+
+    /** 扣减首领血量；返回是否刚触发半血破势硬直。 */
+    private boolean damageBoss(DungeonRun run, Dungeon dungeon, int damage, List<String> logs) {
+        int before = nvl(run.getBossHp());
+        int threshold = (int) Math.ceil(nvl(run.getBossMaxHp()) * ENRAGE_HP_RATE);
+        int after = Math.max(0, before - damage);
+        run.setBossHp(after);
+        boolean enrageBroken = before > threshold && after > 0 && after <= threshold;
+        if (enrageBroken) {
+            logs.add("你抓住破绽，打断首领蓄势！本轮首领无法反击。");
+            logs.add(dungeon.getBossName() + " 进入半血狂怒，攻击提高 20%！");
+        }
+        return enrageBroken;
+    }
 
     private DungeonRun loadRun(Long userId, Long runId) {
         DungeonRun run = runId == null ? null : runMapper.selectById(runId);
@@ -529,6 +589,9 @@ public class DungeonServiceImpl implements DungeonService {
         b.setBossMaxHp(nvl(run.getBossMaxHp()));
         b.setBossAtk(nvl(d.getBossAtk()));
         b.setBossRage(rageOf(nvl(run.getRoundNo()) + 1));
+        boolean enraged = isEnraged(run);
+        b.setBossPhase(enraged ? 2 : 1);
+        b.setBossPhaseText(enraged ? "半血狂怒" : "常势");
         b.setRoundNo(nvl(run.getRoundNo()));
         b.setStatus(nvl(run.getStatus()));
         b.setStatusText(statusText(nvl(run.getStatus())));
@@ -707,9 +770,15 @@ public class DungeonServiceImpl implements DungeonService {
         return Math.max(1, (int) Math.round(atk * rate * swing));
     }
 
-    private int bossHit(Dungeon d, double rage, double takenRate, ThreadLocalRandom rnd) {
+    private boolean isEnraged(DungeonRun run) {
+        return nvl(run.getBossMaxHp()) > 0
+                && nvl(run.getBossHp()) * 2 <= nvl(run.getBossMaxHp());
+    }
+
+    private int bossHit(DungeonRun run, Dungeon d, double rage, double takenRate, ThreadLocalRandom rnd) {
         double swing = 0.85 + rnd.nextDouble() * 0.3;
-        return Math.max(1, (int) Math.round(nvl(d.getBossAtk()) * rage * takenRate * swing));
+        double phaseRate = isEnraged(run) ? ENRAGE_ATK_RATE : 1.0;
+        return Math.max(1, (int) Math.round(nvl(d.getBossAtk()) * rage * takenRate * phaseRate * swing));
     }
 
     private String statusText(int status) {

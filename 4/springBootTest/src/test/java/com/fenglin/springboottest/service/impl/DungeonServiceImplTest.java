@@ -13,6 +13,7 @@ import com.fenglin.springboottest.mapper.ShopItemMapper;
 import com.fenglin.springboottest.mapper.ShopRecordMapper;
 import com.fenglin.springboottest.mapper.UserCultivationMapper;
 import com.fenglin.springboottest.mapper.UserEmotionMapper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -49,6 +50,11 @@ class DungeonServiceImplTest {
     @InjectMocks
     private DungeonServiceImpl service;
 
+    @BeforeEach
+    void stubConditionalUpdate() {
+        org.mockito.Mockito.lenient().when(runMapper.update(any(), any())).thenReturn(1);
+    }
+
     @Test
     void useFabaoDealsDamageAndConsumesRecord() {
         DungeonRun run = activeRun();
@@ -71,7 +77,8 @@ class DungeonServiceImplTest {
         assertEquals(1, battle.getRoundNo());
         assertTrue(battle.getLogs().stream().anyMatch(line -> line.contains("灭妖神火符")));
         verify(shopRecordMapper).consumeOnce(9L, 31L);
-        verify(runMapper).updateById(run);
+        verify(runMapper).update(any(), any());
+        verify(runMapper).lockPlayer(9L);
     }
 
     @Test
@@ -142,6 +149,65 @@ class DungeonServiceImplTest {
         assertThrows(IllegalStateException.class, () -> service.useItem(9L, 11L, 31L));
 
         verify(shopRecordMapper, never()).consumeOnce(any(), any());
+    }
+
+    @Test
+    void crossingHalfHpTriggersEnrageAndSkipsCounterAttack() {
+        DungeonRun run = activeRun();
+        run.setBossHp(370);
+        Dungeon dungeon = dungeon(500, 20);
+        ShopRecord record = record(34L, 9L, 12L, ShopRecord.STATUS_UNUSED);
+        ShopItem item = item(12L, ShopItem.CAT_GONGFA, 480, 750);
+        when(runMapper.selectById(11L)).thenReturn(run);
+        when(dungeonMapper.selectById(2L)).thenReturn(dungeon);
+        when(shopRecordMapper.selectById(34L)).thenReturn(record);
+        when(shopRecordMapper.consumeOnce(9L, 34L)).thenReturn(1);
+        when(shopItemMapper.selectById(12L)).thenReturn(item);
+        when(shopRecordMapper.selectList(any())).thenReturn(List.of());
+        when(cultivationMapper.selectById(9L)).thenReturn(cultivation(100));
+        when(emotionMapper.selectById(9L)).thenReturn(wallet());
+
+        DungeonBattle battle = service.useItem(9L, 11L, 34L);
+
+        assertEquals(2, battle.getBossPhase());
+        assertEquals("半血狂怒", battle.getBossPhaseText());
+        assertEquals(0, battle.getTakenDamage());
+        assertTrue(battle.getBossHp() > 0 && battle.getBossHp() <= 250);
+        assertTrue(battle.getLogs().stream().anyMatch(line -> line.contains("本轮首领无法反击")));
+    }
+
+    @Test
+    void staleRoundUpdateIsRejectedWithoutGrantingRewards() {
+        DungeonRun run = activeRun();
+        run.setBossHp(1);
+        Dungeon dungeon = dungeon(500, 20);
+        when(runMapper.selectById(11L)).thenReturn(run);
+        when(dungeonMapper.selectById(2L)).thenReturn(dungeon);
+        when(cultivationMapper.selectById(9L)).thenReturn(cultivation(100));
+        when(runMapper.update(any(), any())).thenReturn(0);
+
+        assertThrows(IllegalStateException.class, () -> service.act(9L, 11L, "attack"));
+
+        verify(emotionMapper, never()).updateById(any(UserEmotion.class));
+        verify(cultivationMapper, never()).updateById(any(UserCultivation.class));
+    }
+
+    @Test
+    void activeBattleRestoresLatestFight() {
+        DungeonRun run = activeRun();
+        run.setBossHp(200);
+        when(runMapper.selectList(any())).thenReturn(List.of(run));
+        Dungeon dungeon = dungeon(500, 20);
+        dungeon.setStatus(1);
+        when(dungeonMapper.selectById(2L)).thenReturn(dungeon);
+        when(cultivationMapper.selectById(9L)).thenReturn(cultivation(100));
+        when(emotionMapper.selectById(9L)).thenReturn(wallet());
+
+        DungeonBattle battle = service.activeBattle(9L);
+
+        assertEquals(11L, battle.getRunId());
+        assertEquals(2, battle.getBossPhase());
+        assertTrue(battle.getLogs().stream().anyMatch(line -> line.contains("已恢复")));
     }
 
     private static DungeonRun activeRun() {

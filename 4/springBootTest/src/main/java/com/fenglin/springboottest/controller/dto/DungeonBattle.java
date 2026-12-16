@@ -43,6 +43,11 @@ public class DungeonBattle {
     /** 当前首领狂怒倍率（每回合 +8%，最高 2.5 倍），前端提示用 */
     private Double bossRage = 1.0;
 
+    /** 1 常势 / 2 半血狂怒；狂怒后攻击额外提高 20% */
+    private Integer bossPhase = 1;
+
+    private String bossPhaseText = "常势";
+
     private Integer roundNo = 0;
 
     /** 1 战斗中 / 2 通关 / 3 阵亡 / 4 撤退 */
